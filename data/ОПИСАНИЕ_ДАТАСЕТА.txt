@@ -65,5 +65,5 @@ questions — ID вопроса, categoryId, field, text, options (имена), 
 СОСТОЯНИЕ ЗАГРУЗКИ
 Excel и JSON находятся рядом с этим описанием в папке data/.
 Оба файла в GitHub идентичны проверенным локальным версиям (совпадение контрольных сумм Git).
-Excel: 8da2b591da53a0efe693447373a93dc262515a29
-JSON: a5e55780a42224211aaae582a3590857669930f6
+Excel: 333c53abdc95d9452a9e8b8f7f61ba4e2030e0e9
+JSON: 19b2c21573b7de47901d155ee7cbe9366a2b802d

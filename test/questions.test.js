@@ -30,7 +30,7 @@ test('the quiz reaches each collection fact before reusing restored questions', 
     const unopened = questions.filter(question => !restored[question.fact]);
     assert.equal(unopened.length, Math.min(remaining, 10));
     for (const question of unopened) {
-      assert.ok(question.text);
+      assert.match(question.text, /[^.!?]\?$/u, question.id);
       const fact = data.facts[question.fact];
       assert.equal(question.person, fact.person);
       assert.equal(question.optionIds[question.right], question.person);
@@ -62,7 +62,7 @@ test('every figure in the daily quiz has four distinct options per fact', () => 
     const records = dailyQuestionRecords(data, person, pools, quiz.factValues);
     assert.deepEqual(records.map(record => record.fact), facts);
     for (const { text, answer, primary, fallback } of records) {
-      assert.ok(text, person);
+      assert.match(text, /[^.!?]\?$/u, person);
       const variants = [answer, ...primary, ...fallback].map(normalize);
       assert.ok(variants.length >= 4, person);
       assert.equal(new Set(variants).size, variants.length, person);

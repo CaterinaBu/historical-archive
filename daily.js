@@ -174,8 +174,10 @@ export function standardQuestionText(DATA,question) {
     return `${prompt} «${name}»?`;
   }
   const wording=dailyRewording[question.fact];
-  if (wording&&question.text.includes(fact.value)) {
-    return `С кем связан этот факт? ${wording.replace(/[.!?]$/u,'')}.`;
+  if (wording && question.text.toLocaleLowerCase('ru').includes(
+    fact.value.replace(/\.$/u,'').toLocaleLowerCase('ru'))) {
+    const clue=wording[0].toLocaleLowerCase('ru') + wording.slice(1).replace(/[.!?]$/u,'');
+    return `С кем связан этот факт: ${clue}?`;
   }
   return question.text;
 }
