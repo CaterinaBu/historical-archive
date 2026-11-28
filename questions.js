@@ -1,4 +1,4 @@
-import { dailyQuestionRecords, dailyValuePools, displayField, normalize, filmDetails, filmExclusions, standardQuestionText } from './daily.js';
+import { dailyQuestionRecords, dailyValuePools, displayField, factValueKeys, normalize, filmDetails, filmExclusions, standardQuestionText } from './daily.js';
 
 export function sample(items, limit, random = Math.random) {
   const copy = [...items];
@@ -31,7 +31,7 @@ export function createQuizBank(data) {
     if (!peopleByCategory.has(person.category)) peopleByCategory.set(person.category, []);
     peopleByCategory.get(person.category).push(id);
     const facts = person.facts.map(factId => data.facts[factId]);
-    factValues.set(id, new Set(facts.map(fact => normalize(fact.value))));
+    factValues.set(id, new Set(facts.flatMap(factValueKeys)));
     const titles = facts.filter(fact => displayField(fact.field) === 'Известный фильм')
       .map(fact => filmDetails(fact.value).title);
     filmTitles.set(id, new Set([...titles, ...(filmExclusions[id] ?? [])].map(normalize)));
@@ -39,13 +39,13 @@ export function createQuizBank(data) {
 
   function distractorsFor(question, candidates) {
     const fact = data.facts[question.fact];
-    const truth = normalize(fact.value);
+    const truth = factValueKeys(fact);
     const film = displayField(fact.field) === 'Известный фильм'
       ? normalize(filmDetails(fact.value).title) : null;
     const names = new Set([normalize(data.people[question.person].name)]);
     return candidates.filter(id => {
       const name = normalize(data.people[id].name);
-      if (names.has(name) || factValues.get(id).has(truth) || (film && filmTitles.get(id).has(film))) {
+      if (names.has(name) || truth.some(key => factValues.get(id).has(key)) || (film && filmTitles.get(id).has(film))) {
         return false;
       }
       names.add(name);

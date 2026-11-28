@@ -2,6 +2,25 @@ export const displayField = field => field.replace(/\s*№\s*\d+$/u, '').trim();
 export const normalize = text => text.normalize('NFKC').toLocaleLowerCase('ru').replace(/ё/g, 'е')
   .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
+export function factValueKeys({field,value}) {
+  const keys=[normalize(value)];
+  switch (displayField(field)) {
+    case 'Государство':
+      if (value.includes('/')) keys.push(...value.split('/').map(normalize));
+      break;
+    case 'Сторона конфликта':
+      if (value.endsWith(' и союзники')) keys.push(normalize(value.slice(0,-' и союзники'.length)));
+      if (value==='США (Союз)') keys.push('сша');
+      break;
+    case 'Научный труд': {
+      const title=value.match(/^«([^»]+)»/u);
+      if (title && title[0]!==value) keys.push(normalize(title[1]));
+      break;
+    }
+  }
+  return keys;
+}
+
 // Question wording and answer presentation are separate from the historical facts.
 const dailyPrompts = {
   'Год рождения':'В каком году родилась эта личность?',
@@ -10,7 +29,7 @@ const dailyPrompts = {
   'Место смерти':'Где умерла эта личность?',
   'Интересный факт':'Что известно об этой личности?',
   'Государство':'Каким государством правила эта личность?',
-  'Срок правления, лет':'Сколько лет длилось её правление?',
+  'Срок правления, лет':'Сколько длилось правление этой исторической личности?',
   'Главный военный конфликт':'В каком военном конфликте участвовала эта личность?',
   'Сторона конфликта':'На чьей стороне сражалась эта личность?',
   'Область науки':'В какой области науки работала эта личность?',
@@ -19,7 +38,7 @@ const dailyPrompts = {
   'Исследованная территория':'Какую территорию исследовала эта личность?',
   'Географическое открытие':'Какое географическое открытие связано с этой личностью?',
   'Произведение':'Какое произведение создала эта личность?',
-  'Художественное направление':'С каким художественным направлением связано её творчество?',
+  'Художественное направление':'С каким художественным направлением связано творчество этой личности?',
   'Компания или предприятие':'С какой компанией или предприятием связана эта личность?',
   'Сфера деятельности':'В какой сфере работала эта личность?',
   'Главное достижение':'Какое достижение связано с этой личностью?',
@@ -83,11 +102,11 @@ const dailySpecific = {
   FACT_2673:{text:'С какой войной связан этот правитель?',alternatives:['Вторая Пуническая война','Столетняя война','Греко-персидские войны']},
   FACT_2675:{text:'К какой исторической эпохе относят эту личность?',alternatives:['Средневековье','Эпоха Возрождения','Новое время']},
   FACT_2676:{text:'Как назывался корабль этой экспедиции?',alternatives:['«Санта-Мария»','«Индевор»','«Фрам»']},
-  FACT_2677:{text:'Из какого порта отправилась эта экспедиция?',alternatives:['Лиссабон','Кадис','Севилья']},
-  FACT_2678:{text:'Кто покровительствовал этой экспедиции?',alternatives:['Генрих VIII','Филипп II','Людовик XII']},
+  FACT_2677:{text:'Из какого порта отправилась его экспедиция?',alternatives:['Лиссабон','Кадис','Севилья']},
+  FACT_2678:{text:'Кто покровительствовал его экспедиции?',alternatives:['Генрих VIII','Филипп II','Людовик XII']},
   FACT_2679:{text:'С каким литературным жанром прежде всего связана эта личность?',alternatives:['Ода','Элегия','Сонет']},
-  FACT_2680:{text:'К какой культурной традиции относится эта личность?',alternatives:['Древний Египет','Древняя Индия','Древний Китай']},
-  FACT_2681:{text:'Какая басня относится к литературной традиции этой личности?',alternatives:['«Квартет»','«Мартышка и очки»','«Демьянова уха»']},
+  FACT_2680:{text:'К какой культуре относится эта личность?',alternatives:['Древний Египет','Древняя Индия','Древний Китай']},
+  FACT_2681:{text:'Какую басню приписывают этой личности?',alternatives:['«Квартет»','«Мартышка и очки»','«Демьянова уха»']},
 };
 
 export function filmDetails(value) {
@@ -116,7 +135,7 @@ export function dailyValuePools(DATA) {
     const field=displayField(fact.field);
     const group=dailyGroup(field,fact.value);
     if (!pools.has(group)) pools.set(group,[]);
-    pools.get(group).push({person:fact.person, value:dailyAnswer(id,fact), raw:fact.value});
+    pools.get(group).push({person:fact.person, value:dailyAnswer(id,fact), keys:factValueKeys(fact)});
   }
   return pools;
 }
@@ -141,7 +160,7 @@ export function dailyQuestionRecords(DATA,person,pools,factValues) {
     const group=film?.role==='актёр и режиссёр'?'Известный фильм/режиссёр':dailyGroup(field,fact.value);
     for (const other of pools.get(group)) {
       const option=key(other.value);
-      if (other.person===person||seen.has(option)||factValues.get(person).has(normalize(other.raw))) continue;
+      if (other.person===person||seen.has(option)||other.keys.some(key=>factValues.get(person).has(key))) continue;
       if (film&&relatedFilms.has(option)) continue;
       if (DATA.people[other.person].category===profile.category) categoryPool.push(other.value);
       else otherPool.push(other.value);

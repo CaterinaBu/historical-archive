@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createArchiveContent } from '../content/load.js';
-import { dailyQuestionRecords, dailyValuePools, displayField, filmDetails, filmExclusions, normalize } from '../daily.js';
+import { dailyQuestionRecords, dailyValuePools, displayField, factValueKeys, filmDetails, filmExclusions, normalize } from '../daily.js';
 import { createQuizBank } from '../questions.js';
 
 async function readJson(path) {
@@ -32,6 +32,11 @@ test('the quiz reaches each collection fact before reusing restored questions', 
     for (const question of unopened) {
       assert.match(question.text, /[^.!?]\?$/u, question.id);
       const fact = data.facts[question.fact];
+      if (fact.field === 'Государство') assert.match(question.text, /^С каким правителем связа/u);
+      if (fact.field === 'Научный труд') assert.doesNotMatch(question.text, /««|»»/u);
+      if (fact.field === 'Сторона конфликта') {
+        assert.equal(question.text, `${fact.value}. Кто выступал на этой стороне в военном конфликте?`);
+      }
       assert.equal(question.person, fact.person);
       assert.equal(question.optionIds[question.right], question.person);
       assert.equal(question.options[question.right], data.people[question.person].name);
@@ -39,7 +44,7 @@ test('the quiz reaches each collection fact before reusing restored questions', 
       for (const id of question.optionIds) {
         assert.equal(data.people[id].category, data.people[question.person].category);
         if (id === question.person) continue;
-        assert.ok(!quiz.factValues.get(id).has(normalize(fact.value)));
+        assert.ok(!factValueKeys(fact).some(key => quiz.factValues.get(id).has(key)));
         if (displayField(fact.field) === 'Известный фильм') {
           const title = normalize(filmDetails(fact.value).title);
           const otherTitles = data.people[id].facts.map(id => data.facts[id])
@@ -61,12 +66,39 @@ test('every figure in the daily quiz has four distinct options per fact', () => 
   for (const [person, { facts }] of Object.entries(data.people)) {
     const records = dailyQuestionRecords(data, person, pools, quiz.factValues);
     assert.deepEqual(records.map(record => record.fact), facts);
-    for (const { text, answer, primary, fallback } of records) {
+    for (const { text, answer, primary, fallback, fact } of records) {
       assert.match(text, /[^.!?]\?$/u, person);
+      const field = data.facts[fact].field;
+      if (field === 'Срок правления, лет') {
+        assert.equal(text, 'Сколько длилось правление этой исторической личности?');
+      }
+      if (field === 'Художественное направление') {
+        assert.equal(text, 'С каким художественным направлением связано творчество этой личности?');
+      }
       const variants = [answer, ...primary, ...fallback].map(normalize);
       assert.ok(variants.length >= 4, person);
       assert.equal(new Set(variants).size, variants.length, person);
     }
+  }
+});
+
+test('both quizzes exclude individual states from a combined state answer', () => {
+  const peter = 'PERSON_0008';
+  const states = 'FACT_0045';
+  assert.equal(data.people[peter].name, 'Пётр I Великий');
+  const sameState = new Set(Object.values(data.facts)
+    .filter(({field,value}) => field === 'Государство' && ['Русское царство', 'Российская империя'].includes(value))
+    .map(({person}) => person));
+  assert.ok(sameState.size > 0);
+  assert.ok(quiz.factValues.get(peter).has('российская империя'));
+  assert.ok(quiz.factValues.get(peter).has('русское царство'));
+  const restored = Object.fromEntries(Object.keys(data.facts).filter(id => id !== states).map(id => [id, true]));
+  const ordinary = quiz.start(restored, () => 0.25).find(question => question.fact === states);
+  assert.ok(ordinary.optionIds.every(id => !sameState.has(id)));
+  const daily = dailyQuestionRecords(data, peter, dailyValuePools(data), quiz.factValues)
+    .find(question => question.fact === states);
+  for (const option of [...daily.primary,...daily.fallback]) {
+    assert.ok(!['Русское царство', 'Российская империя'].includes(option));
   }
 });
 
