@@ -93,7 +93,7 @@ main:focus{outline:none}
 .hero h1{max-width:12ch;text-wrap:balance}
 .hero .lede{line-height:1.5;color:#eee5cb;max-width:34ch}
 .hero img{display:block;width:100%;height:auto;position:relative}
-.hero-art{display:block;width:100%;max-width:290px;margin:auto;align-self:center}
+.hero-art{display:block;width:100%;max-width:325px;margin:auto;align-self:center}
 .hero-art img{aspect-ratio:1;object-fit:contain}
 .unit-title{display:flex;align-items:center;justify-content:space-between;gap:9px;margin:4px 0 0}
 .modes,.dashboard,.categories{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
@@ -236,8 +236,8 @@ dialog::backdrop{background:#202a23a8}
 .chapter-locked:hover{background:#faf6ec;border-color:var(--line)}
 .daily-ranks .surface{min-width:0}
 .hero h1{max-width:none;overflow-wrap:anywhere;text-wrap:initial;font-size:clamp(1.9rem,5.45vw,2.7rem)}
-@media(max-width:369px){.hero{gap:8px}.hero-art{max-width:148px}}
-@media(min-width:370px){.hero{grid-template-columns:minmax(0,1fr) minmax(0,35%);gap:4px}.gallery{gap:10px}.nav-button{font-size:.76rem}}
+@media(max-width:369px){.hero{gap:8px}.hero-art{max-width:164px}}
+@media(min-width:370px){.hero{grid-template-columns:minmax(0,1fr) minmax(0,39%);gap:4px}.gallery{gap:10px}.nav-button{font-size:.76rem}}
 @media(min-width:370px) and (max-width:520px){.hero h1{font-size:1.65rem}}
 @media(min-width:660px){
   .frame{padding-inline:max(26px,env(safe-area-inset-left,0px)) max(26px,env(safe-area-inset-right,0px))}

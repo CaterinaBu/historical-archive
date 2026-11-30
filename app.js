@@ -841,7 +841,7 @@ function hints() {
     return `<div class="surface stack compact"><h3>${label(item.name)}</h3><p class="small subtle">${label(item.desc)}</p>
       ${button(applied?'Уже применено':left?`Применить · в запасе ${left}`:`Купить и применить · ${amount(item.now)}`,'hint',{id,disabled:applied,style:'btn secondary'})}</div>`;
   }).join('');
-  showDialog('hints','Подсказки',`<p class="small subtle">${label('Здесь цены уже включают наценку 50%. На будущее выгоднее купить подсказки заранее в магазине.')}</p><div class="stack compact">${body}</div>`);
+  showDialog('hints','Подсказки',`<p class="small subtle">${label('Покупка подсказок в игре стоит дороже на 50%, чем в магазине. Хоть где-то должна быть бюрократия.')}</p><div class="stack compact">${body}</div>`);
 }
 function applyHint(id, bought) {
   if (!session || session.mode==='day' || session.feedback || session.hints[id]) return;
@@ -1140,7 +1140,8 @@ function shop() {
 }
 function purchaseDialog(title,description,price,action,id) {
   if (money()>=price) {
-    showDialog('purchase',title,`<p>${label(description)}</p><p>Стоимость · <strong>${amount(price)}</strong></p>
+    const activationNotice=action==='rush'?'<p><strong>При покупке подсказка активируется сразу.</strong></p>':'';
+    showDialog('purchase',title,`<p>${label(description)}</p>${activationNotice}<p>Стоимость · <strong>${amount(price)}</strong></p>
       <div class="buttons">${button('Отмена','dismiss',{style:'btn secondary'})}${button('Подтвердить покупку',action,{id})}</div>`);
     return;
   }
@@ -1386,7 +1387,7 @@ const actions = {
   exit:exitParty,
   'retry-quiz':()=>{closeDialog(false);retryQuizRequest?.();},
   hints, hint:id=>{if (!session || session.mode==='day')return;if (state.inventory[id]) applyHint(id,false);else
-    purchaseDialog(hintInfo[id].name,`${hintInfo[id].desc} В цену включена наценка 50%. В магазине заранее дешевле.`,hintInfo[id].now,'rush',id);},
+    purchaseDialog(hintInfo[id].name,hintInfo[id].desc,hintInfo[id].now,'rush',id);},
   rush:id=>applyHint(id,true),
   prebuy:id=>purchaseDialog(hintInfo[id].name,hintInfo[id].desc,hintInfo[id].before,'buy-hint',id),
   'buy-hint':buyHint,
