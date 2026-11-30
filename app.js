@@ -374,7 +374,8 @@ function earnedFind(id, queue = true) {
 }
 function findDialogContent(id) {
   const item=DATA.finds[id];
-  return `${photo(id,'find-art')}<p>${label(item.description)}</p>${note('За что выдана',item.rule)}`;
+  return `<p class="small subtle">Архивная находка</p>${photo(id,'find-art')}
+    <p>${label(item.description)}</p>${note('За что выдана',item.rule)}`;
 }
 async function enterServerDay() {
   if (entryPending) return;
