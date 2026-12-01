@@ -221,8 +221,7 @@ test('daily game survives Moscow midnight and credits each account and day once'
   try {
     server = await launch(database,() => date,{appId,secret});
     await Promise.all(['1001','1002','1003'].map(user => request(user,'progress')));
-    await request('1001','display','PATCH',{name:'Анна Тестова',photo:'https://sun9-1.userapi.com/test.jpg'});
-    await request('1002','display','PATCH',{name:'Борис Тестов'});
+    await api(server,'display',{...launchFor('1001'),method:'PATCH',body:{name:'Устаревший профиль'},status:403});
     assert.equal((await enter('1001')).earned,0);
     const first = await start('1001');
     const second = await start('1002');
@@ -249,7 +248,7 @@ test('daily game survives Moscow midnight and credits each account and day once'
     assert.equal(newDay.yesterdayResult,null);
     const yesterday = await request('1001','rankings');
     assert.deepEqual(yesterday.yesterday.map(row => [row.place,row.score]),[[1,1],[1,1]]);
-    await request('1002','display','PATCH',{name:'Борис Новое Имя'});
+    assert.ok(yesterday.yesterday.every(row => row.name.startsWith('Архивист ') && row.photo === null));
     assert.deepEqual((await request('1001','rankings')).yesterday,yesterday.yesterday);
     assert.deepEqual((await request('1002','progress')).yesterdayResult,{place:1,score:1});
 
@@ -398,6 +397,83 @@ test('shop transactions synchronize the wallet, constrain hints, and cannot doub
     const {payload:ranked} = await api(server,'rankings',{cookie:other.cookie});
     assert.deepEqual(ranked.patrons,[{place:1,score:1100,name:null,photo:null,isSelf:false}]);
   } finally {
+    await server?.close();
+    await database.close();
+  }
+});
+
+test('two VK accounts see current consent in all four rankings and can revoke it', async () => {
+  const database = await openDatabase({directory:'memory://'});
+  const date = new Date('2026-11-28T11:00:00Z');
+  const appId = '11000005', secret = 'privacy-test-key';
+  const documents = Object.fromEntries(['terms','policy','processing','publication'].map(key =>
+    [key,{version:key+'-test',text:'Документ для автоматической проверки'}]));
+  const config = {appId,secret,legal:{documents,durationDays:30,conditions:{
+    none:'Дополнительных ограничений нет.',limited:'Запрещены дальнейшая передача и обработка, кроме просмотра.',
+  }}};
+  const launchFor = user => {
+    const canonical = `vk_app_id=${appId}&vk_ts=${Math.floor(+date/1000)}&vk_user_id=${user}`;
+    return `Bearer ${canonical}&sign=${createHmac('sha256',secret).update(canonical).digest('base64url')}`;
+  };
+  let server;
+  const request = async (user,path,method='GET',body,status=200) =>
+    (await api(server,path,{authorization:launchFor(user),method,body,status})).payload;
+  const accept = user => request(user,'legal/accept','POST',{terms:'terms-test',policy:'policy-test'});
+  const anonymous = user => request(user,'privacy','PUT',{choice:'anonymous'});
+  const name = 'Профиль Тестовый';
+  const photo = 'https://sun9-1.userapi.com/photo.jpg';
+  const choice = {choice:'profile',processing:'processing-test',publication:'publication-test',
+    name:true,photo:true,subjectName:'Петров Иван',subjectContact:'test@example.invalid',conditions:'limited'};
+  const matching = (rankings,condition) =>
+    ['reputation','today','yesterday','patrons'].map(key => rankings[key].find(condition));
+  let watcher;
+  try {
+    server = await launch(database,() => date,config);
+    assert.match(await (await fetch(server.url+'/legal/terms')).text(),/terms-test/);
+    assert.equal((await request('201','privacy')).acceptedAt,null);
+    await request('201','progress','GET',undefined,403);
+    await request('201','legal/accept','POST',{terms:'terms-test'},409);
+    const accepted = await accept('201');
+    assert.ok(accepted.acceptedAt);
+    await request('201','progress','GET',undefined,403);
+    await request('201','privacy','PUT',{...choice,publication:null},400);
+    await anonymous('201');
+    await accept('202');
+    await anonymous('202');
+
+    const player = (await request('201','progress')).settingsProfile;
+    await database.query(`UPDATE archive_players SET reputation=20,donations=80,
+      display_name='Старое неразрешённое имя',display_photo=$2 WHERE id=$1`,[player,photo]);
+    await database.query(`INSERT INTO archive_daily_scores (player_id,day,score)
+      VALUES ($1,'2026-11-28',5),($1,'2026-11-27',7)`,[player]);
+    await request('201','display','PATCH',{name,photo,receipt:randomUUID()},403);
+    const initial = matching(await request('202','rankings'),row=>!row.isSelf);
+    assert.ok(initial.every(row=>row.name.startsWith('Архивист ') && row.photo===null));
+    const anonymousName=initial[0].name;
+    assert.equal((await request('201','privacy')).choice,'anonymous');
+    const permission = await request('201','privacy','PUT',choice);
+    await request('201','display','PATCH',{name,photo,receipt:permission.receipt});
+    const shown=matching(await request('202','rankings'),row=>row.name===name);
+    assert.ok(shown.every(row=>row.photo===photo && row.publicConditions.includes('Запрещены')));
+    assert.equal((await request('201','privacy')).choice,'profile');
+    assert.equal((await request('201','privacy')).acceptedAt,accepted.acceptedAt);
+    watcher=new AbortController();
+    const stream=await fetch(server.url+'/api/rankings/events',{headers:{Authorization:launchFor('202')},signal:watcher.signal});
+    const reader=stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    assert.match((await reader.read()).value,/data: ready/);
+    await anonymous('201');
+    assert.match((await reader.read()).value,/data: changed/);
+    watcher.abort();
+    await request('201','display','PATCH',{name,photo,receipt:permission.receipt},403);
+    const after = matching(await request('202','rankings'),row=>row.name===anonymousName);
+    assert.deepEqual(after,initial);
+    assert.equal((await request('201','progress')).settingsProfile,player);
+    const raw=await fetch(server.url+'/api/rankings',{headers:{Authorization:launchFor('202')}});
+    assert.equal(raw.headers.get('cache-control'),'no-store');
+    const body=await raw.text();
+    assert.doesNotMatch(body,/Старое неразрешённое имя|Профиль Тестовый|photo\.jpg|test@example\.invalid|Петров Иван/u);
+  } finally {
+    watcher?.abort();
     await server?.close();
     await database.close();
   }

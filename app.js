@@ -1,3 +1,4 @@
+import { createPrivacyUi, entryDocumentLinks } from './privacy-ui.js';
 import { loadArchiveContent } from './content/load.js';
 import { createArchiveAudio } from './audio.js';
 import { displayField } from './daily.js';
@@ -104,23 +105,11 @@ const closedDayNotices = new Map();
 let standings;
 let standingsLoading = false;
 let standingsError = false;
+let rankingsRevision = 0;
+let rankingsWatcher;
 let observedServerDay = moscowDay();
 
-async function syncRankingName(progress) {
-  if (!vkLaunch || !window.vkBridge) return;
-  try {
-    const profile = await window.vkBridge.send('VKWebAppGetUserInfo');
-    const userId = new URLSearchParams(location.search).get('vk_user_id');
-    if (String(profile?.id) !== userId) return;
-    const name = [profile.first_name,profile.last_name].filter(Boolean).join(' ');
-    const photo = profile.photo_100 || null;
-    if (!name || (name === progress.displayName && photo === progress.displayPhoto)) return;
-    await quizProgress.setDisplay({name,photo});
-    if (route.page === 'ratings') void loadRankings();
-  } catch (error) {
-    console.error(error);
-  }
-}
+const privacyUi = vkLaunch ? createPrivacyUi(quizProgress,app) : null;
 
 function failStorage(error) {
   storageFailed = true;
@@ -1083,23 +1072,48 @@ async function loadRankings() {
   if (!databaseProgress || standingsLoading) return;
   standingsLoading = true;
   standingsError = false;
+  const revision = rankingsRevision;
   try {
-    standings = await quizProgress.rankings();
+    const result = await quizProgress.rankings();
+    if (revision === rankingsRevision) standings = result;
   } catch (error) {
+    standings = undefined;
     standingsError = true;
     console.error(error);
   } finally {
     standingsLoading = false;
-    if (['ratings','patrons'].includes(route.page)) render(false);
+    if (['ratings','patrons'].includes(route.page)) {
+      render(false);
+      if (revision !== rankingsRevision) void loadRankings();
+    }
+  }
+}
+function invalidateRankings() {
+  rankingsRevision++;
+  standings=undefined;
+  if (['ratings','patrons'].includes(route.page)) {
+    render(false);
+    void loadRankings();
+  }
+}
+function watchVisibleRankings() {
+  const visible = privacyUi?.enabled() && !document.hidden && ['ratings','patrons'].includes(route.page);
+  if (!visible && rankingsWatcher) {
+    rankingsWatcher.abort();
+    rankingsWatcher=undefined;
+    standings=undefined;
+  } else if (visible && !rankingsWatcher) {
+    rankingsWatcher=new AbortController();
+    void quizProgress.watchRankings(invalidateRankings,rankingsWatcher.signal);
   }
 }
 
 function rankList(rows) {
   if (!rows.length) return '<p class="small subtle">Результатов пока нет.</p>';
-  return `<div class="stack compact" role="list">${rows.map(({place,score,name,photo,isSelf}) =>
+  return `<div class="stack compact" role="list">${rows.map(({place,score,name,photo,isSelf,publicConditions}) =>
     `<div class="rank-row${isSelf?' current':''}" role="listitem"><span>${number(place)}</span>
       <span class="rank-avatar">${photo?`<img src="${e(photo)}" alt="" referrerpolicy="no-referrer">`:icon('archive',true)}</span>
-      <strong>${label(name ?? (isSelf?'Вы':'Архивист'))}${isSelf&&name?' <span class="small subtle">(вы)</span>':''}</strong><span>${number(score)}</span></div>`).join('')}</div>`;
+      <strong>${label(name ?? (isSelf?'Вы':'Архивист'))}${isSelf&&name?' <span class="small subtle">(вы)</span>':''}${publicConditions?`<small class="subtle"><br>${label(publicConditions)}</small>`:''}</strong><span>${number(score)}</span></div>`).join('')}</div>`;
 }
 
 function ratings() {
@@ -1227,6 +1241,8 @@ function audioCheckbox(name,title,checked,attribute='name') {
 }
 function settings() {
   return `<div class="stack">${heading('Настройки')}
+   ${privacyUi?.enabled() ? `<section class="surface stack compact"><h2>Конфиденциальность</h2>
+     ${button('Отображение в рейтингах','ranking-privacy',{style:'btn secondary'})}</section>` : ''}
    <section class="surface stack"><h2>Звук</h2>
     ${audioCheckbox('music','Музыка',state.music,'data-setting')}
     ${audioCheckbox('effects','Звуковые эффекты',state.effects,'data-setting')}
@@ -1236,6 +1252,7 @@ function settings() {
 }
 function about() {
   return `<div class="stack">${heading('Об игре')}
+   ${privacyUi?.enabled() ? `<section class="surface stack compact"><h2>Документы</h2><p>${entryDocumentLinks()}</p></section>` : ''}
    <section class="surface stack">
      <p><strong>Дорогой сотрудник Архива!</strong></p>
      <p>${label('Пусть эта игра поможет вспомнить забытое и узнать новое. Особенно здорово, если после очередного вопроса захочется почитать о ком-нибудь подробнее.')}</p>
@@ -1256,6 +1273,7 @@ function about() {
 }
 function render(focus = false, scroll = null) {
   const page=route.page;
+  watchVisibleRankings();
   if (page==='question'&&!session) {restore({page:'home'},[]);return;}
   const span = ['intro','intro-replay','question'].includes(page);
   const hasNav=!span&&page!=='chapter';
@@ -1386,6 +1404,14 @@ const actions = {
   },
   answer:id=>answer(Number(id)), 'question-next':endQuestion,
   exit:exitParty,
+  'ranking-privacy':async()=>{
+    try {
+      await privacyUi.settings((title,body)=>{showDialog('ranking-privacy',title,body);return modal;},
+        ()=>closeDialog(),invalidateRankings);
+    } catch (error) {
+      showDialog('ranking-privacy','Настройки рейтингов',`<p>${label(error.message)}</p>`);
+    }
+  },
   'retry-quiz':()=>{closeDialog(false);retryQuizRequest?.();},
   hints, hint:id=>{if (!session || session.mode==='day')return;if (state.inventory[id]) applyHint(id,false);else
     purchaseDialog(hintInfo[id].name,hintInfo[id].desc,hintInfo[id].now,'rush',id);},
@@ -1449,6 +1475,7 @@ export async function startArchive(key, onStorageError) {
   handleStorageError = onStorageError;
   state = initialState();
   try {
+    if (privacyUi) await privacyUi.enter();
     const progress = databaseProgress ? await quizProgress.load() : null;
     storageKey = progress?.settingsProfile ? `${key}-${progress.settingsProfile}` : key;
     let raw;
@@ -1473,7 +1500,6 @@ export async function startArchive(key, onStorageError) {
       applyDatabaseProgress(progress);
       applyAccountAudio(progress.audioSettings);
       if (state.finds['01'] || (vkLaunch && count(state.discovered))) state.started = true;
-      void syncRankingName(progress);
     }
     Object.keys(storyProgress).forEach(lineId => syncChapters(lineId));
     save();
@@ -1486,6 +1512,14 @@ export async function startArchive(key, onStorageError) {
   promptForAudio();
   syncMoscowDay();
   flushNotices();
+  if (privacyUi) {
+    const refresh = () => {
+      if (!document.hidden && ['ratings','patrons'].includes(route.page)) void loadRankings();
+    };
+    window.addEventListener('focus',refresh);
+    document.addEventListener('visibilitychange',()=>{watchVisibleRankings();refresh();});
+    window.setInterval(refresh,5000);
+  }
   if (!databaseProgress) window.setInterval(syncMoscowDay, 15000);
   else window.setInterval(() => {
     const calendarDay = moscowDay();

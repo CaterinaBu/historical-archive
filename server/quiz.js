@@ -52,7 +52,6 @@ async function progress(connection, playerId, date, daily) {
            player.audio_settings AS "audioSettings",
            player.last_normal_result AS "lastNormalResult",
            COALESCE(today.score, 0) AS daily, yesterday.score AS yesterday,
-           player.display_name AS "displayName", player.display_photo AS "displayPhoto",
            player.first_seen_day = $2::date AS "firstDay",
            COALESCE(player.last_entry_day = $2::date AND
              (player.first_seen_day = $2::date OR player.salary_day = $2::date), false) AS "enteredToday",
@@ -136,18 +135,12 @@ export function createQuiz(database, data, now = () => new Date()) {
       }
       return {};
     },
-    async setDisplay(playerId, {name, photo}) {
-      return database.transaction(async connection => {
-        if ((await lockPlayer(connection, playerId)).vk_app_id === null) return {};
-        await connection.query('UPDATE archive_players SET display_name = $2, display_photo = $3 WHERE id = $1', [playerId,name,photo]);
-        await connection.query('UPDATE archive_daily_scores SET name = $3, photo = $4 WHERE player_id = $1 AND day = $2',
-          [playerId,dateFor(now),name,photo]);
-        return {};
-      });
-    },
-    rankings(playerId) {
-      const date = dateFor(now);
-      return database.transaction(connection => rankings(connection,playerId,date,dateString(asDayNumber(date)-1)));
+    rankings(playerId, versions) {
+      const timestamp = now();
+      const date = dateFor(() => timestamp);
+      const consent = {now:timestamp.toISOString(),
+        processingVersion:versions?.processing,publicationVersion:versions?.publication};
+      return database.transaction(connection => rankings(connection,playerId,date,dateString(asDayNumber(date)-1),consent));
     },
     shop(playerId, id, command) {
       return database.transaction(async connection => {

@@ -11,6 +11,7 @@ import { hintInfo, researchProducts } from '../content/shop-rules.js';
 import { openDatabase } from './database.js';
 import { createQuiz } from './quiz.js';
 import { RequestError } from './request-error.js';
+import { legalDocuments, privacyService } from './privacy.js';
 import { createVkLaunchVerifier } from './vk-launch.js';
 
 const cookieName = 'archive-local-player';
@@ -22,7 +23,7 @@ const roundIdPattern = new RegExp(`^${uuid}$`);
 const root = new URL('../', import.meta.url);
 const browserFiles = new Set([
   'index.html', 'app.js', 'bootstrap.js', 'audio.js', 'daily.js', 'questions.js', 'progress-api.js', 'styles.css',
-  'content/load.js', 'content/finds.js', 'content/profile-rules.js', 'content/shop-rules.js', ...archiveContentPaths,
+  'privacy-ui.js', 'content/load.js', 'content/finds.js', 'content/profile-rules.js', 'content/shop-rules.js', ...archiveContentPaths,
 ]);
 const contentTypes = {
   '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
@@ -85,13 +86,13 @@ async function readProfile(request) {
 }
 
 async function readDisplay(request) {
-  const { name, photo } = (await readJson(request)) ?? {};
+  const { receipt, name, photo } = (await readJson(request)) ?? {};
   const displayName = typeof name === 'string' && name.trim().replace(/\s+/g, ' ');
-  if (!displayName || displayName.length > 100) throw new RequestError(400, 'Неверное имя в профиле.');
+  if (!roundIdPattern.test(receipt ?? '') || (name != null && (!displayName || displayName.length > 100))) throw new RequestError(400, 'Неверное имя в профиле.');
   const url = typeof photo === 'string' && URL.canParse(photo) ? new URL(photo) : null;
   const displayPhoto = url?.protocol === 'https:' && !url.username && !url.password &&
     /(^|\.)(userapi\.com|vkuserphoto\.ru|vk\.com|vk\.ru)$/i.test(url.hostname) ? url.href : null;
-  return { name: displayName, photo: displayPhoto };
+  return { receipt, name: displayName || null, photo: displayPhoto };
 }
 
 async function readShopCommand(request) {
@@ -108,14 +109,38 @@ async function readShopCommand(request) {
   throw new RequestError(400, 'Проверьте параметры покупки или перевода.');
 }
 
-async function handleApi(request, response, url, quiz, vk) {
+async function handleApi(request, response, url, quiz, vk, privacy, legal, rankingUpdates) {
   const path = url.pathname;
   const loadProgress = request.method === 'GET' && path === '/api/progress';
   let player;
   if (vk) {
     const userId = vk.verify(request.headers.authorization);
     if (!userId) throw new RequestError(401, 'Откройте игру заново из ВКонтакте.');
-    player = await quiz.vkPlayer(vk.appId, userId, loadProgress);
+    const isAcceptance = request.method === 'POST' && path === '/api/legal/accept';
+    const input = isAcceptance ? await readJson(request) : null;
+    const validAcceptance = legal && input?.terms === legal.documents.terms.version && input?.policy === legal.documents.policy.version;
+    player = await quiz.vkPlayer(vk.appId, userId, Boolean(validAcceptance || (!legal && loadProgress)));
+    if (isAcceptance) return json(response, 200, await privacy.accept(player,input));
+    if (request.method === 'GET' && path === '/api/privacy') {
+      return json(response, 200, await privacy.state(player));
+    }
+    if (request.method === 'PUT' && path === '/api/privacy' && player && legal) {
+      const result = await privacy.choice(player,await readJson(request));
+      rankingUpdates.broadcast();
+      return json(response, 200, result);
+    }
+    if (legal) {
+      const status = await privacy.state(player);
+      if (!status.acceptedAt || !status.choice) {
+        throw new RequestError(403,'Подтвердите документы и выберите отображение в рейтингах.');
+      }
+    }
+    if (request.method === 'PATCH' && path === '/api/display') {
+      if (!legal) throw new RequestError(403,'Получение профиля VK пока недоступно.');
+      const result = await privacy.display(player,await readDisplay(request));
+      rankingUpdates.broadcast();
+      return json(response, 200, result);
+    }
     if (loadProgress) return json(response, 200, { ...await quiz.progress(player), settingsProfile: player });
   } else {
     player = request.headers.cookie?.match(playerCookie)?.[1];
@@ -132,8 +157,12 @@ async function handleApi(request, response, url, quiz, vk) {
   const shop = path.match(shopRoute);
   if (request.method === 'PUT' && shop) return json(response, 200, await quiz.shop(player,shop[1],await readShopCommand(request)));
   if (request.method === 'PATCH' && path === '/api/profile') return json(response, 200, await quiz.updateProfile(player, await readProfile(request)));
-  if (request.method === 'PATCH' && path === '/api/display') return json(response, 200, await quiz.setDisplay(player, await readDisplay(request)));
-  if (request.method === 'GET' && path === '/api/rankings') return json(response, 200, await quiz.rankings(player));
+  if (request.method === 'GET' && path === '/api/rankings') {
+    return json(response, 200, await quiz.rankings(player, vk && legal && (await privacy.state(player)).versions));
+  }
+  if (vk && legal && request.method === 'GET' && path === '/api/rankings/events') {
+    return rankingUpdates.subscribe(response);
+  }
   if (request.method === 'POST' && path === '/api/day-entry') return json(response, 200, await quiz.dayEntry(player));
   if (request.method === 'POST' && path === '/api/day-notice') {
     const { kind, day } = (await readJson(request)) ?? {};
@@ -180,8 +209,52 @@ async function serveBrowser(request, response, path, index, vkBridge) {
   else await pipeline(createReadStream(file), response);
 }
 
+function rankingChangeStream() {
+  const clients = new Set();
+  return {
+    subscribe(response) {
+      response.writeHead(200, {
+        'Content-Type':'text/event-stream; charset=utf-8', 'Cache-Control':'no-store',
+        'X-Accel-Buffering':'no',
+      });
+      response.write('data: ready\n\n');
+      clients.add(response);
+      const timer = setTimeout(() => response.end(),20000);
+      response.once('close',()=>{clearTimeout(timer);clients.delete(response);});
+    },
+    broadcast() {
+      for (const response of clients) response.write('data: changed\n\n');
+    },
+  };
+}
+
+function validateLegal(legal) {
+  if (!Number.isSafeInteger(legal.durationDays) || legal.durationDays < 1 || legal.durationDays > 3650 ||
+      !['none','limited'].every(key => typeof legal.conditions?.[key] === 'string' && legal.conditions[key].trim()) ||
+      !Object.keys(legalDocuments).every(key => {
+        const doc = legal.documents?.[key];
+        return typeof doc?.version === 'string' && doc.version.trim() &&
+          typeof doc.text === 'string' && doc.text.trim();
+      })) throw new Error('Укажите действующие версии текстов, условия распространения и срок согласия.');
+}
+
+function serveLegal(request,response,path,legal) {
+  const key = path.slice('/legal/'.length);
+  if (!legal || !Object.hasOwn(legalDocuments,key)) throw new RequestError(404,'Документ не найден.');
+  if (!['GET','HEAD'].includes(request.method)) throw new RequestError(405,'Метод не поддерживается.');
+  const {version,text} = legal.documents[key];
+  response.writeHead(200, {
+    'Content-Type':'text/plain; charset=utf-8', 'Cache-Control':'no-store',
+    'X-Content-Type-Options':'nosniff', 'Referrer-Policy':'no-referrer',
+  });
+  response.end(request.method === 'HEAD' ? undefined : legalDocuments[key]+'\nВерсия '+version+'\n\n'+text);
+}
+
 export async function createArchiveServer(database, now = () => new Date(), vkConfig = {}) {
-  const { appId, secret, tunnelHost } = vkConfig;
+  const { appId, secret, tunnelHost, legal } = vkConfig;
+  if (legal) validateLegal(legal);
+  const privacy = privacyService(database, now, legal);
+  const rankingUpdates = rankingChangeStream();
   const vk = appId || secret ? { appId, verify: createVkLaunchVerifier(appId, secret, now) } : null;
   if (tunnelHost && (!vk || !/^[a-z0-9][a-z0-9.-]+(?::\d+)?$/i.test(tunnelHost))) {
     throw new Error('В VK_TUNNEL_HOST укажите имя тестового хоста без протокола и пути.');
@@ -200,7 +273,8 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
         throw new RequestError(403, 'Локальный сервер доступен только с этого компьютера.');
       }
       const url = new URL(request.url, 'http://localhost');
-      if (url.pathname.startsWith('/api/')) await handleApi(request, response, url, quiz, vk);
+      if (url.pathname.startsWith('/api/')) await handleApi(request, response, url, quiz, vk, privacy, legal, rankingUpdates);
+      else if (url.pathname.startsWith('/legal/')) serveLegal(request,response,url.pathname,legal);
       else await serveBrowser(request, response, url.pathname, index, vkBridge);
     } catch (error) {
       if (response.headersSent || response.destroyed) return;
@@ -218,6 +292,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const server = await createArchiveServer(database, undefined, {
       appId: process.env.VK_APP_ID, secret: process.env.VK_APP_SECRET, tunnelHost: process.env.VK_TUNNEL_HOST,
+      legal: process.env.ARCHIVE_LEGAL_FILE ? JSON.parse(await readFile(process.env.ARCHIVE_LEGAL_FILE,'utf8')) : null,
     });
     const port = Number(process.env.PORT ?? 3000);
     await new Promise((resolve, reject) => server.listen(port, '127.0.0.1', resolve).once('error', reject));
