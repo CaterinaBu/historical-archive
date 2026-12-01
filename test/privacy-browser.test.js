@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { openDatabase } from '../server/database.js';
 import { createArchiveServer } from '../server/index.js';
 
-test('VK onboarding and profile sharing in Chromium', {skip:!process.env.ARCHIVE_BROWSER_TEST}, async () => {
+test('VK onboarding and profile sharing in Chromium', {skip:!process.env.ARCHIVE_BROWSER_TEST,timeout:90000}, async () => {
   const { chromium } = await import('playwright');
   const database = await openDatabase({directory:'memory://'});
   const date = new Date();
@@ -22,11 +22,12 @@ test('VK onboarding and profile sharing in Chromium', {skip:!process.env.ARCHIVE
     const params = `vk_app_id=${appId}&vk_ts=${Math.floor(+date/1000)}&vk_user_id=${user}`;
     return `${origin}/?${params}&sign=${createHmac('sha256',secret).update(params).digest('base64url')}`;
   };
-  const portable = (await import('@sparticuz/chromium')).default;
-  const browser = await chromium.launch({executablePath:await portable.executablePath(),args:portable.args});
+  let browser;
   try {
+    browser = await chromium.launch();
     async function open(user) {
       const page = await browser.newPage({viewport:{width:1100,height:850}});
+      page.setDefaultTimeout(12000);
       await page.route('**/vendor/vk-bridge.js',route=>route.fulfill({
         contentType:'text/javascript',
         body:`window.profileCalls=0;window.vkBridge={async send(method){
@@ -104,8 +105,8 @@ test('VK onboarding and profile sharing in Chromium', {skip:!process.env.ARCHIVE
     await rival.getByText(alias,{exact:true}).waitFor();
     assert.equal(await viewer.getByText('Анна Тестова').count(),0);
   } finally {
-    await browser.close();
-    await new Promise(resolve=>server.close(resolve));
+    await browser?.close();
+    await new Promise(resolve=>{server.close(resolve); server.closeAllConnections();});
     await database.close();
   }
 });
