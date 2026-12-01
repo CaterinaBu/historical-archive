@@ -24,7 +24,8 @@ test('VK onboarding and profile sharing in Chromium', {skip:!process.env.ARCHIVE
   };
   let browser;
   try {
-    browser = await chromium.launch();
+    const portable = (await import('@sparticuz/chromium')).default;
+    browser = await chromium.launch({executablePath:await portable.executablePath(),args:portable.args});
     async function open(user) {
       const page = await browser.newPage({viewport:{width:1100,height:850}});
       page.setDefaultTimeout(12000);

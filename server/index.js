@@ -229,7 +229,7 @@ function rankingChangeStream() {
 }
 
 function validateLegal(legal) {
-  if (!Number.isSafeInteger(legal.durationDays) || legal.durationDays < 1 || legal.durationDays > 3650 ||
+  if (legal.draft || !Number.isSafeInteger(legal.durationDays) || legal.durationDays < 1 || legal.durationDays > 3650 ||
       !['none','limited'].every(key => typeof legal.conditions?.[key] === 'string' && legal.conditions[key].trim()) ||
       !Object.keys(legalDocuments).every(key => {
         const doc = legal.documents?.[key];
