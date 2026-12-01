@@ -3,7 +3,7 @@ import { RequestError } from './request-error.js';
 
 export const legalDocuments = {
   terms: 'Пользовательское соглашение', policy: 'Политика конфиденциальности',
-  processing: 'Согласие на получение имени и фото из VK',
+  processing: 'Согласие на получение имени, фамилии и фото из VK',
   publication: 'Согласие на распространение персональных данных',
 };
 
@@ -30,7 +30,7 @@ export function privacyService(database, now, config) {
        WHERE player_id = $1 AND terms_version = $2 AND privacy_version = $3
     `, [player,versions.terms,versions.policy]) : {rows:[]};
     const permission = await active(connection,player,now().toISOString());
-    return { versions, acceptedAt:acceptance?.acceptedAt ?? null,
+    return { versions, durationDays:config?.durationDays, acceptedAt:acceptance?.acceptedAt ?? null,
       choice:permission ? 'profile' : record.ranking_privacy ? 'anonymous' : null,
       fields:permission ? {name:permission.name,photo:permission.photo} : null };
   }
@@ -42,7 +42,7 @@ export function privacyService(database, now, config) {
   }
 
   return {
-    state: player => player ? state(database,player) : {versions, acceptedAt:null, choice:null, fields:null},
+    state: player => player ? state(database,player) : {versions, durationDays:config?.durationDays, acceptedAt:null, choice:null, fields:null},
     async accept(player, input) {
       if (!versions || input?.terms !== versions.terms || input?.policy !== versions.policy) {
         throw new RequestError(409,'Откройте действующие документы и подтвердите их отдельно.');

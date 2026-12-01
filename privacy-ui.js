@@ -1,7 +1,7 @@
 const anonymousNotice = 'В рейтингах вы будете отображаться анонимно. Ваши результаты и место сохранятся';
 const documents = {
   terms:'Пользовательское соглашение', policy:'Политика конфиденциальности',
-  processing:'Согласие на получение имени и фото из VK',
+  processing:'Согласие на получение имени, фамилии и фото из VK',
   publication:'Согласие на распространение персональных данных',
 };
 
@@ -11,16 +11,17 @@ function documentLink(key) {
 
 export const entryDocumentLinks = () => `${documentLink('terms')} · ${documentLink('policy')}`;
 
-function consentForm() {
+function consentForm(durationDays) {
   return `<form class="stack" data-ranking-consent>
     <p>В «Репутации», «Настрое дня» за сегодня и вчера и в «Почётных меценатах» выбранные данные увидят другие игроки. Результаты в этих таблицах учитываются при любом выборе.</p>
+    <p>Срок согласия на показ данных в рейтингах — ${durationDays} дн. Согласие можно отозвать в настройках.</p>
     <fieldset class="stack compact"><legend>Получение данных из VK</legend>
       <p class="small">${documentLink('processing')}</p>
-      <label><input type="checkbox" name="processing" required> Согласен на получение имени и фото из VK для отображения в рейтингах</label>
+      <label><input type="checkbox" name="processing" required> Согласен на получение имени, фамилии и фото из VK для отображения в рейтингах</label>
     </fieldset>
     <fieldset class="stack compact"><legend>Показ данных другим игрокам</legend>
       <p class="small">${documentLink('publication')}</p>
-      <label><input type="checkbox" name="name"> Разрешаю показать имя из VK</label>
+      <label><input type="checkbox" name="name"> Разрешаю показать имя и фамилию из VK</label>
       <label><input type="checkbox" name="photo"> Разрешаю показать аватар из VK</label>
       <label>Условия для выбранных данных
         <select name="conditions" required>
@@ -94,7 +95,7 @@ export function createPrivacyUi(api, root) {
 
   function choiceForm() {
     return `<form class="stack" data-ranking-privacy>
-      <p>Выберите, как вы будете отображаться в рейтингах. Этот выбор можно изменить в настройках.</p>
+      <p>Выберите, как вы будете отображаться в рейтингах. Прогресс привязан к аккаунту VK при любом выборе. Вы можете изменить способ отображения в настройках.</p>
       ${state?.choice==='anonymous'?'<p>Сейчас в рейтингах у вас игровой псевдоним и стандартный аватар.</p>':''}
       ${state?.choice==='profile'?'<p>Сейчас в рейтингах видны выбранные вами данные из VK.</p>':''}
       <p data-privacy-status role="status"></p>
@@ -144,7 +145,7 @@ export function createPrivacyUi(api, root) {
           form.addEventListener('submit',event=>{event.preventDefault();resolve();});
         }
         function details() {
-          bind(screen('Профиль VK в рейтингах',consentForm()),done,choose);
+          bind(screen('Профиль VK в рейтингах',consentForm(state.durationDays)),done,choose);
         }
         wireChoice(screen('Отображение в рейтингах',choiceForm()),details,done);
       });
@@ -157,7 +158,7 @@ export function createPrivacyUi(api, root) {
         show('Анонимное отображение',`<p>${anonymousNotice}.</p>`);
       }
       function details() {
-        bind(show('Профиль VK в рейтингах',consentForm()).querySelector('form'),done,choose);
+        bind(show('Профиль VK в рейтингах',consentForm(state.durationDays)).querySelector('form'),done,choose);
       }
       wireChoice(show('Отображение в рейтингах',choiceForm()).querySelector('form'),details,done);
     },
