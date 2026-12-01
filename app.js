@@ -1093,7 +1093,7 @@ function invalidateRankings() {
   standings=undefined;
   if (['ratings','patrons'].includes(route.page)) {
     render(false);
-    void loadRankings();
+    if (!document.hidden) void loadRankings();
   }
 }
 function watchVisibleRankings() {
@@ -1517,7 +1517,10 @@ export async function startArchive(key, onStorageError) {
       if (!document.hidden && ['ratings','patrons'].includes(route.page)) void loadRankings();
     };
     window.addEventListener('focus',refresh);
-    document.addEventListener('visibilitychange',()=>{watchVisibleRankings();refresh();});
+    document.addEventListener('visibilitychange',()=>{
+      if (document.hidden) invalidateRankings();
+      else {watchVisibleRankings(); refresh();}
+    });
     window.setInterval(refresh,5000);
   }
   if (!databaseProgress) window.setInterval(syncMoscowDay, 15000);

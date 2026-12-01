@@ -28,7 +28,8 @@ CREATE TABLE IF NOT EXISTS archive_ranking_consents (
 CREATE UNIQUE INDEX IF NOT EXISTS archive_one_active_ranking_consent
     ON archive_ranking_consents (player_id) WHERE revoked_at IS NULL;
 
-ALTER TABLE archive_daily_scores DROP COLUMN IF EXISTS name, DROP COLUMN IF EXISTS photo;
+UPDATE archive_daily_scores SET name = NULL, photo = NULL
+ WHERE name IS NOT NULL OR photo IS NOT NULL;
 
 UPDATE archive_players
    SET display_name = NULL, display_photo = NULL

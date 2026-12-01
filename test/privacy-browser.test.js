@@ -22,7 +22,8 @@ test('VK onboarding and profile sharing in Chromium', {skip:!process.env.ARCHIVE
     const params = `vk_app_id=${appId}&vk_ts=${Math.floor(+date/1000)}&vk_user_id=${user}`;
     return `${origin}/?${params}&sign=${createHmac('sha256',secret).update(params).digest('base64url')}`;
   };
-  const browser = await chromium.launch();
+  const portable = (await import('@sparticuz/chromium')).default;
+  const browser = await chromium.launch({executablePath:await portable.executablePath(),args:portable.args});
   try {
     async function open(user) {
       const page = await browser.newPage({viewport:{width:1100,height:850}});
