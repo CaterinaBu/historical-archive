@@ -36,13 +36,13 @@ function json(response, status, payload) {
   response.end(JSON.stringify(payload));
 }
 
-async function readJson(request) {
+async function readJson(request, limit = 1024) {
   if (request.headers['content-type'] !== 'application/json') throw new RequestError(415, 'Ожидается JSON.');
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 1024) throw new RequestError(413, 'Запрос слишком длинный.');
+    if (size > limit) throw new RequestError(413, 'Запрос слишком длинный.');
     chunks.push(chunk);
   }
   try {
@@ -125,7 +125,7 @@ async function handleApi(request, response, url, quiz, vk, privacy, legal, ranki
       return json(response, 200, await privacy.state(player));
     }
     if (request.method === 'PUT' && path === '/api/privacy' && player && legal) {
-      const result = await privacy.choice(player,await readJson(request));
+      const result = await privacy.choice(player,await readJson(request,4096));
       rankingUpdates.broadcast();
       return json(response, 200, result);
     }
