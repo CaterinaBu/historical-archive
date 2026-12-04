@@ -1,3 +1,4 @@
+import { available, displayAd } from './ads.js';
 import { loadArchiveContent } from './content/load.js';
 import { createArchiveAudio } from './audio.js';
 import { displayField } from './daily.js';
@@ -238,6 +239,7 @@ async function refreshAccount() {
 
 function applyDatabaseProgress(progress, notifyFinds = false) {
   progressRevision++;
+  state.adRounds=progress.adRounds;
   const { facts, discovered, earned, paid, inventory, donations, reputation, daily, yesterday, lastNormalResult, calendarDay } = progress;
   Object.assign(state, { facts, discovered, earned, paid, donations, reputation, daily, lastNormalResult, calendarDay,
     inventory:Object.assign({exclude:0,retry:0,expert:0},inventory),
@@ -426,7 +428,7 @@ function showServerDayNotice() {
   return false;
 }
 function flushNotices() {
-  if (modal.open || (route.page==='question' && session?.finished)) return;
+  if (quizRequestPending || modal.open || (route.page==='question' && session?.finished)) return;
   const showDayEntry=!isPartyPage(route.page);
   if (showDayEntry && databaseProgress && showServerDayNotice()) return;
   if (showDayEntry && !databaseProgress) firstDailyEntry();
@@ -619,7 +621,7 @@ function start(mode) {
   if (!databaseProgress && mode==='day' && todayResult()) {go('result',{mode:'day',day:activeDay()});return;}
   if (databaseProgress) {
     const id = crypto.randomUUID();
-    performQuizRequest(() => quizProgress.start(id,mode), round => {
+    performQuizRequest(() => loadRound(id,mode), round => {
       applyDatabaseProgress(round.progress);
       Object.keys(storyProgress).forEach(lineId => syncChapters(lineId));
       if (round.result) {
@@ -827,6 +829,77 @@ function dayIntro() {
     ${button('Открыть дело','start',{id:'day',icon:'arrow'})}</div></div>`;
 }
 const getResult = (location = route) => location.mode==='day'?state.dayResults[location.day??activeDay()]:state.lastNormalResult;
+let offer;
+const pendingKey = id => storageKey+'-reward-'+id;
+function adOffer(r) {
+  if (!databaseProgress || document.body.dataset.platform!=='vk' || !r.roundId) return '';
+  if (r.adBonus) return '<p>Скрепки удвоены.</p>';
+  if (offer?.id!==r.roundId || Date.now()-offer.time>60000 && !quizRequestPending && !offer.ticket) {
+    const item=offer={id:r.roundId,time:Date.now()};
+    try { item.ticket=localStorage.getItem(pendingKey(item.id)); } catch {}
+    if (!item.ticket && r.reward+r.bonus>0) available(window.vkBridge,'reward').then(ok=>{
+      item.reward=ok;
+      const slot=document.getElementById('reward-slot');
+      if (slot && !quizRequestPending && offer===item && getResult()?.roundId===item.id) slot.innerHTML=rewardButton(r);
+    });
+    if (!item.ticket && state.adRounds>=3 && r.mode==='normal')
+      available(window.vkBridge,'interstitial').then(ok=>{item.inter=ok;});
+  }
+  return '<div id="reward-slot" aria-live="polite">'+rewardButton(r)+'</div>';
+}
+function rewardButton(r) {
+  if (offer.ticket) return button('Завершить начисление скрепок','double');
+  return offer.reward ? button('Удвоить скрепки за рекламу (+'+(r.reward+r.bonus)+')','double') : '';
+}
+function doubleReward() {
+  const r=getResult(), item=offer;
+  if (route.page!=='result' || item?.id!==r?.roundId || r.adBonus || !(item.ticket || item.reward)) return;
+  performQuizRequest(async()=>{
+    if (!item.ticket) {
+      const grant=await quizProgress.ad(item.id,'reward');
+      if (grant.result) return grant;
+      if (!grant.ticket || document.hidden || !await available(window.vkBridge,'reward') ||
+          document.hidden || !await displayAd(window.vkBridge,'reward')) return null;
+      item.ticket=grant.ticket;
+      try { localStorage.setItem(pendingKey(item.id),item.ticket); } catch {}
+    }
+    return quizProgress.ad(item.id,'reward',item.ticket);
+  },receipt=>{
+    if (receipt) {
+      try { localStorage.removeItem(pendingKey(item.id)); } catch {}
+      applyDatabaseProgress(receipt.progress,true);
+      if (r.mode==='day') state.dayResults[r.day]=receipt.result;
+      save();
+    } else {
+      item.reward=false;
+      item.time=Date.now();
+      showDialog('ad-unavailable','Просмотр не состоялся','<p>Обычная награда сохранена.</p>'+button('Закрыть','dismiss'));
+    }
+    render();
+    flushNotices();
+  });
+}
+async function loadRound(id,mode) {
+  const r=route.page==='result' && getResult();
+  if (mode!=='normal' || !r || !offer?.inter || offer.id!==r.roundId || r.adBonus ||
+      offer.ticket || Date.now()-offer.time>60000 || document.hidden) return quizProgress.start(id,mode);
+  offer.inter=false;
+  const slot=document.getElementById('reward-slot');
+  if (!slot) return quizProgress.start(id,mode);
+  slot.textContent='Загружаем следующую партию…';
+  slot.scrollIntoView({block:'center'});
+  try {
+    const grant=await quizProgress.ad(r.roundId,'interstitial').catch(()=>null);
+    const [next,shown]=await Promise.allSettled([quizProgress.start(id,mode),
+      grant?.ticket && !document.hidden && displayAd(window.vkBridge,'interstitial')]);
+    if (shown.value) {
+      const receipt=await quizProgress.ad(r.roundId,'interstitial',grant.ticket).catch(()=>null);
+      if (receipt && next.value) next.value.progress=receipt.progress;
+    }
+    if (next.status==='rejected') throw next.reason;
+    return next.value;
+  } finally { slot.innerHTML=rewardButton(r); }
+}
 function results() {
   const r=getResult();
   if (!r) return note('Пока нет результата','Начните партию на рабочем столе.')+button('К рабочему столу','home');
@@ -835,10 +908,11 @@ function results() {
   return `<div class="stack">${heading(r.mode==='day'?'Итог Игры дня':'Итог партии',subtitle)}
    <div class="surface stack"><div class="stats">
      <div class="stat"><b>${r.correct}/${r.answered}</b><span>Верные ответы</span></div>
-     <div class="stat"><b>+${r.reward+r.bonus}</b><span>Скрепки</span></div>
+     <div class="stat"><b>+${r.reward+r.bonus+(r.adBonus||0)}</b><span>Скрепки</span></div>
      <div class="stat"><b>+${r.fresh}</b><span>Новые факты</span></div></div>
      <p class="small subtle">${label(`+${r.correct} к репутации · +${r.correct} к настрою дня · новых личностей: ${r.newPeople}`)}${r.bonus?'<br>Включена премия 50 скрепок.':''}</p>
    </div>
+   ${adOffer(r)}
    ${nextDay?button('Открыть новую Игру дня','daily',{icon:'arrow'}): ''}
    <div class="buttons">${r.mode==='normal'?button('Ещё партия','start',{id:'normal'}):button('К рабочему столу','home',{style:nextDay?'btn secondary':'btn primary'})}
    ${button('Открыть коллекцию','root',{id:'collection',style:'btn secondary'})}</div>
@@ -1355,7 +1429,7 @@ app.addEventListener('submit', event=>{
       <div class="buttons">${button('Отмена','dismiss',{style:'btn secondary'})}${button('Перевести','donate',{id:sum})}</div>`);
   }
 });
-const actions = {
+const actions = { double:doubleReward,
   back, home:()=>openRoot('home'), root:openRoot, shop:()=>openRoot('shop'), dismiss:closeDialog,
   'confirm-audio':()=>{
     if (modalKey!=='first-audio') return;
@@ -1467,6 +1541,18 @@ export async function startArchive(key, onStorageError) {
     let raw;
     try {
       raw = localStorage.getItem(storageKey);
+      if (progress?.settingsProfile) {
+        const prefix=pendingKey('');
+        for (const key of Object.keys(localStorage).filter(k=>k.startsWith(prefix))) {
+          const ticket=localStorage.getItem(key);
+          if (!ticket) continue;
+          try {
+            const receipt=await quizProgress.ad(key.slice(prefix.length),'reward',ticket);
+            Object.assign(progress,receipt.progress);
+            localStorage.removeItem(key);
+          } catch { break; } // Keep the receipt for the next launch.
+        }
+      }
     } catch (error) {
       if (!vkLaunch || error.name !== 'SecurityError') throw error;
     }

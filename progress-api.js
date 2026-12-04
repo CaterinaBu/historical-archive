@@ -1,8 +1,8 @@
 const vkLaunch = document.body.dataset.platform === 'vk';
 const vkParams = vkLaunch ? window.location.search.slice(1) : '';
 
-async function request(path, method = 'GET', body, keepalive = false) {
-  const headers = {};
+async function request(path, method = 'GET', body, keepalive = false, ticket) {
+  const headers = ticket ? {'X-Ad-Ticket':ticket} : {};
   const options = { method, headers, keepalive, signal: AbortSignal.timeout(10000) };
   if (vkLaunch) {
     if (vkParams) headers.Authorization = `Bearer ${vkParams}`;
@@ -25,6 +25,7 @@ export const quizProgress = {
   dayEntry: () => request('day-entry', 'POST'),
   acknowledge: notice => request('day-notice', 'POST', notice, true),
   rankings: () => request('rankings'),
+  ad: (id,format,ticket) => request(`ad/${id}/${format}`,'POST',undefined,Boolean(ticket),ticket),
   shop: (id, command) => request(`shop/${id}`, 'PUT', command),
   start: (id, mode) => request(`quiz/${id}${mode === 'day' ? '?mode=day' : ''}`, 'PUT'),
   answer: (id, position, choice) => request(`quiz/${id}/answer`, 'POST', { position, choice }),

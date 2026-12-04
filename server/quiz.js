@@ -48,7 +48,7 @@ async function completedDaily(connection, playerId, date) {
 
 async function progress(connection, playerId, date, daily) {
   const { rows: [row] } = await connection.query(`
-    SELECT player.facts, player.discovered, player.earned, player.paid, player.inventory, player.donations, player.reputation, player.finds,
+    SELECT player.ad_rounds AS "adRounds", player.facts, player.discovered, player.earned, player.paid, player.inventory, player.donations, player.reputation, player.finds,
            player.audio_settings AS "audioSettings",
            player.last_normal_result AS "lastNormalResult",
            COALESCE(today.score, 0) AS daily, yesterday.score AS yesterday,
@@ -73,6 +73,40 @@ export function createQuiz(database, data, now = () => new Date()) {
   const readProgress = (connection, playerId, date) => progress(connection, playerId, date, daily);
 
   return {
+    ad(playerId,id,format,ticket) {
+      return database.transaction(async db=>{
+        const player=await lockPlayer(db,playerId);
+        const round=await findRound(db,playerId,id);
+        const result=round?.answers.at(-1)?.result;
+        if (round?.status!=='finished' || result?.roundId!==id)
+          throw new RequestError(409,'Нет завершённой партии.');
+        const reward=format==='reward';
+        const column=reward?'reward_ticket':'inter_ticket';
+        const date=dateFor(now);
+        const snapshot=async()=>({result,progress:await readProgress(db,playerId,date)});
+        if (reward && result.adBonus) return snapshot();
+        if (!ticket) {
+          const current=result.mode==='day' ? asDayNumber(date)-result.day<=1 : player.last_normal_result?.roundId===id;
+          if (!current || (reward ? !(result.reward+result.bonus) :
+             result.adBonus || player.ad_rounds<3 || +new Date(player.ad_after)>+now()))
+            return {ticket:null};
+          const token=reward && round.reward_ticket || randomUUID();
+          await db.query(`UPDATE archive_quiz_rounds SET ${column}=$2 WHERE id=$1 AND player_id=$3`,[id,token,playerId]);
+          await db.query('UPDATE archive_players SET ad_after=$2 WHERE id=$1',[playerId,new Date(+now()+30000)]);
+          return {ticket:token};
+        }
+        if (ticket!==round[column]) throw new RequestError(409,'Не удалось подтвердить запрос.');
+        const bonus=reward ? result.reward+result.bonus : 0;
+        if (reward) result.adBonus=bonus;
+        const finds=Object.fromEntries(balanceFinds({...player,earned:player.earned+bonus}).map(k=>[k,true]));
+        await db.query(`UPDATE archive_quiz_rounds SET answers=$2::jsonb, ${column}=NULL WHERE id=$1 AND player_id=$3`,[id,JSON.stringify(round.answers),playerId]);
+        await db.query(`UPDATE archive_players SET ad_rounds=0, ad_after=$2, earned=earned+$3,
+          finds=finds || $4::jsonb, last_normal_result=COALESCE($5::jsonb,last_normal_result) WHERE id=$1`,
+          [playerId,new Date(+now()+30000),bonus,JSON.stringify(finds),
+            player.last_normal_result?.roundId===id ? JSON.stringify(result):null]);
+        return snapshot();
+      });
+    },
     progress(playerId) {
       return database.transaction(async connection => {
         const player = await lockPlayer(connection, playerId, false);
@@ -254,12 +288,13 @@ export function createQuiz(database, data, now = () => new Date()) {
           score = round.answers.filter(answer => answer.feedback.correct).length;
           reward = score * 10;
           const bonus = isDay ? 50 : 0;
-          receipt.result = {
+          receipt.result = { roundId:id,
             mode:round.mode, day:asDayNumber(isDay ? round.startedDate : date), answered: round.questions.length, correct: score, reward, bonus,
             fresh: round.answers.filter(answer => answer.newFact).length,
             newPeople: round.answers.filter(answer => answer.newPerson).length,
           };
           reward += bonus;
+          await connection.query('UPDATE archive_players SET ad_rounds=LEAST(3,ad_rounds+1) WHERE id=$1',[playerId]);
           await addDailyScore(connection, player, date, score);
         }
         const awards = ['01', ...collectionFinds(data, player, question.person),

@@ -18,8 +18,9 @@ async function launch(database, now, vk) {
   };
 }
 
-async function api(server, path, { method = 'GET', cookie, authorization, body, status = 200 } = {}) {
+async function api(server, path, { method = 'GET', cookie, authorization, ticket, body, status = 200 } = {}) {
   const headers = {};
+  if (ticket) headers['X-Ad-Ticket']=ticket;
   if (cookie) headers.Cookie = cookie;
   if (authorization) headers.Authorization = authorization;
   if (body) headers['Content-Type'] = 'application/json';
@@ -289,11 +290,35 @@ test('daily game survives Moscow midnight and credits each account and day once'
     assert.equal((await request('1002','progress')).yesterdayResult,null);
     assert.deepEqual((await request('1001','rankings')).yesterday,yesterday.yesterday);
 
+    const ad = async (id,format='reward',ticket,user='1001',status=200) =>
+      (await api(server,`ad/${id}/${format}`,{...launchFor(user),method:'POST',ticket,status})).payload;
+    const {ticket}=await ad(newTask.id);
+    assert.ok(ticket);
+    await ad(newTask.id,'reward',ticket,'1002',409);
+    await ad(newTask.id,'reward',randomUUID(),'1001',409);
+    const bonus=await Promise.all([ad(newTask.id,'reward',ticket),ad(newTask.id,'reward',ticket)]);
+    for (const receipt of bonus) {
+      assert.equal(receipt.progress.earned,190);
+      assert.equal(receipt.progress.adRounds,0);
+      assert.equal(receipt.progress.dailyResult.adBonus,50);
+    }
     date = new Date('2026-12-05T21:01:00Z');
     const afterAbsence = await enter('1001');
-    assert.equal(afterAbsence.earned,170);
+    assert.equal(afterAbsence.earned,220);
     assert.equal(afterAbsence.finds['26'],true);
     assert.notEqual(afterAbsence.salaryJoke,desktop.salaryJoke);
+    for(let n=1;n<=3;n++) {
+      const id=randomUUID();
+      await request('1001','quiz/'+id,'PUT');
+      await finish('1001',id,1);
+      const inter=await ad(id,'interstitial');
+      assert.equal(Boolean(inter.ticket),n===3);
+      if(inter.ticket) assert.equal((await ad(id,'interstitial',inter.ticket)).progress.adRounds,0);
+      if(n===3) {
+        const grant=await ad(id);
+        assert.equal((await ad(id,'reward',grant.ticket)).progress.lastNormalResult.adBonus,10);
+      }
+    }
   } finally {
     await server?.close();
     await database.close();

@@ -22,7 +22,7 @@ const shopRoute = new RegExp(`^/api/shop/(${uuid})$`);
 const roundIdPattern = new RegExp(`^${uuid}$`);
 const root = new URL('../', import.meta.url);
 const browserFiles = new Set([
-  'index.html', 'app.js', 'bootstrap.js', 'audio.js', 'daily.js', 'questions.js', 'progress-api.js', 'styles.css',
+  'index.html', 'app.js', 'ads.js', 'bootstrap.js', 'audio.js', 'daily.js', 'questions.js', 'progress-api.js', 'styles.css',
   'content/load.js', 'content/finds.js', 'content/profile-rules.js', 'content/shop-rules.js', ...archiveContentPaths,
 ]);
 const contentTypes = {
@@ -120,6 +120,9 @@ async function handleApi(request, response, url, quiz, vk) {
     return json(response, 200, await quiz.progress(id));
   }
   if (!player) throw new RequestError(401, 'Откройте игру, чтобы начать тестовую сессию.');
+  const ad=path.match(new RegExp(`^/api/ad/(${uuid})/(reward|interstitial)$`));
+  if (vk && ad && request.method==='POST')
+    return json(response,200,await quiz.ad(player,ad[1],ad[2],request.headers['x-ad-ticket']));
   const shop = path.match(shopRoute);
   if (request.method === 'PUT' && shop) return json(response, 200, await quiz.shop(player,shop[1],await readShopCommand(request)));
   if (request.method === 'PATCH' && path === '/api/profile') return json(response, 200, await quiz.updateProfile(player, await readProfile(request)));
