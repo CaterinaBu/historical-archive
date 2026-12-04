@@ -1,3 +1,5 @@
+export const rankingConsentVersion = '1';
+
 export const audioDefaults = { music: true, effects: false, musicVolume: 35, effectsVolume: 8 };
 
 export const localFindIds = new Set(['01', '02', '03', '04', '05', '06', '23', '24', '25', '28', '29', '30']);

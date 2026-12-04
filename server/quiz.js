@@ -52,7 +52,6 @@ async function progress(connection, playerId, date, daily) {
            player.audio_settings AS "audioSettings",
            player.last_normal_result AS "lastNormalResult",
            COALESCE(today.score, 0) AS daily, yesterday.score AS yesterday,
-           player.display_name AS "displayName", player.display_photo AS "displayPhoto",
            player.first_seen_day = $2::date AS "firstDay",
            COALESCE(player.last_entry_day = $2::date AND
              (player.first_seen_day = $2::date OR player.salary_day = $2::date), false) AS "enteredToday",
@@ -136,12 +135,22 @@ export function createQuiz(database, data, now = () => new Date()) {
       }
       return {};
     },
-    async setDisplay(playerId, {name, photo}) {
+    setDisplay(playerId, {visible, consentVersion, revision, name, photo}) {
       return database.transaction(async connection => {
-        if ((await lockPlayer(connection, playerId)).vk_app_id === null) return {};
-        await connection.query('UPDATE archive_players SET display_name = $2, display_photo = $3 WHERE id = $1', [playerId,name,photo]);
-        await connection.query('UPDATE archive_daily_scores SET name = $3, photo = $4 WHERE player_id = $1 AND day = $2',
-          [playerId,dateFor(now),name,photo]);
+        const player = await lockPlayer(connection, playerId);
+        if (player.vk_app_id === null) throw new RequestError(400, 'Профиль VK доступен только в игре ВКонтакте.');
+        if (!visible) {
+          await connection.query(`UPDATE archive_players SET display_name = NULL, display_photo = NULL,
+            ranking_withdrawn_at = CASE WHEN display_name IS NOT NULL THEN CURRENT_TIMESTAMP ELSE ranking_withdrawn_at END,
+            ranking_profile_revision = ranking_profile_revision + 1 WHERE id = $1`, [playerId]);
+        } else {
+          if (revision !== player.ranking_profile_revision) {
+            throw new RequestError(409, 'Настройка профиля изменилась. Повторите выбор.');
+          }
+          await connection.query(`UPDATE archive_players SET display_name = $2, display_photo = $3,
+            ranking_consent_version = $4, ranking_consented_at = CURRENT_TIMESTAMP, ranking_withdrawn_at = NULL,
+            ranking_profile_revision = ranking_profile_revision + 1 WHERE id = $1`, [playerId,name,photo,consentVersion]);
+        }
         return {};
       });
     },

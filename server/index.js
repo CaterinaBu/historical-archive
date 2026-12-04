@@ -6,7 +6,7 @@ import { extname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { archiveContentPaths, createArchiveContent } from '../content/load.js';
-import { audioDefaults, localFindIds } from '../content/profile-rules.js';
+import { audioDefaults, localFindIds, rankingConsentVersion } from '../content/profile-rules.js';
 import { hintInfo, researchProducts } from '../content/shop-rules.js';
 import { openDatabase } from './database.js';
 import { createQuiz } from './quiz.js';
@@ -85,13 +85,17 @@ async function readProfile(request) {
 }
 
 async function readDisplay(request) {
-  const { name, photo } = (await readJson(request)) ?? {};
+  const { visible, consentVersion, revision, name, photo } = (await readJson(request)) ?? {};
+  if (visible === false) return { visible };
+  if (visible !== true || consentVersion !== rankingConsentVersion || !Number.isSafeInteger(revision) || revision < 0) {
+    throw new RequestError(400, 'Подтвердите показ профиля в рейтингах.');
+  }
   const displayName = typeof name === 'string' && name.trim().replace(/\s+/g, ' ');
   if (!displayName || displayName.length > 100) throw new RequestError(400, 'Неверное имя в профиле.');
   const url = typeof photo === 'string' && URL.canParse(photo) ? new URL(photo) : null;
   const displayPhoto = url?.protocol === 'https:' && !url.username && !url.password &&
     /(^|\.)(userapi\.com|vkuserphoto\.ru|vk\.com|vk\.ru)$/i.test(url.hostname) ? url.href : null;
-  return { name: displayName, photo: displayPhoto };
+  return { visible, consentVersion, revision, name: displayName, photo: displayPhoto };
 }
 
 async function readShopCommand(request) {

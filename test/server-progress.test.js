@@ -221,8 +221,12 @@ test('daily game survives Moscow midnight and credits each account and day once'
   try {
     server = await launch(database,() => date,{appId,secret});
     await Promise.all(['1001','1002','1003'].map(user => request(user,'progress')));
-    await request('1001','display','PATCH',{name:'Анна Тестова',photo:'https://sun9-1.userapi.com/test.jpg'});
-    await request('1002','display','PATCH',{name:'Борис Тестов'});
+    const alias = (await request('1002','rankings')).profile.alias;
+    assert.match(alias,/^Сотрудник №[0-9]+$/);
+    const publicProfile = {visible:true,consentVersion:'1',revision:0,name:'Борис Тестов',
+      photo:'https://sun9-1.userapi.com/test.jpg'};
+    await api(server,'display',{...launchFor('1002'),method:'PATCH',body:{name:'Борис Тестов'},status:400});
+    await request('1002','display','PATCH',publicProfile);
     assert.equal((await enter('1001')).earned,0);
     const first = await start('1001');
     const second = await start('1002');
@@ -247,10 +251,16 @@ test('daily game survives Moscow midnight and credits each account and day once'
     assert.notEqual(newDay.dailyPerson,first.person);
     assert.equal(newDay.daily,0);
     assert.equal(newDay.yesterdayResult,null);
+    const named = await request('1001','rankings');
+    assert.deepEqual(named.yesterday.map(row => [row.place,row.score]),[[1,1],[1,1]]);
+    assert.ok(named.yesterday.some(row => row.name === publicProfile.name && row.photo === publicProfile.photo));
+    await request('1002','display','PATCH',{visible:false},'mobile');
     const yesterday = await request('1001','rankings');
-    assert.deepEqual(yesterday.yesterday.map(row => [row.place,row.score]),[[1,1],[1,1]]);
-    await request('1002','display','PATCH',{name:'Борис Новое Имя'});
-    assert.deepEqual((await request('1001','rankings')).yesterday,yesterday.yesterday);
+    assert.deepEqual(yesterday.yesterday.map(row => [row.place,row.score]),named.yesterday.map(row => [row.place,row.score]));
+    assert.ok(yesterday.yesterday.some(row => row.name === alias && row.photo === null));
+    assert.ok(yesterday.yesterday.every(row => row.name !== publicProfile.name && row.photo !== publicProfile.photo));
+    await api(server,'display',{...launchFor('1002'),method:'PATCH',body:{...publicProfile,revision:1},status:409});
+    assert.deepEqual((await request('1002','rankings')).profile,{alias,visible:false,revision:2});
     assert.deepEqual((await request('1002','progress')).yesterdayResult,{place:1,score:1});
 
     const result = await finish('1001',first.id,1,1);
@@ -396,7 +406,8 @@ test('shop transactions synchronize the wallet, constrain hints, and cannot doub
     assert.equal(saved.donations,1100);
     assert.equal((await progress(other.cookie)).donations,0);
     const {payload:ranked} = await api(server,'rankings',{cookie:other.cookie});
-    assert.deepEqual(ranked.patrons,[{place:1,score:1100,name:null,photo:null,isSelf:false}]);
+    assert.match(ranked.patrons[0].name,/^Сотрудник №[0-9]+$/);
+    assert.deepEqual(ranked.patrons,[{place:1,score:1100,name:ranked.patrons[0].name,photo:null,isSelf:false}]);
   } finally {
     await server?.close();
     await database.close();

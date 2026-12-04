@@ -3,7 +3,7 @@ import { createArchiveAudio } from './audio.js';
 import { displayField } from './daily.js';
 import { createDailyQuiz, createQuizBank, sample } from './questions.js';
 import { quizProgress } from './progress-api.js';
-import { audioDefaults, balanceFinds, collectionFinds, localFindIds } from './content/profile-rules.js';
+import { audioDefaults, balanceFinds, collectionFinds, localFindIds, rankingConsentVersion } from './content/profile-rules.js';
 import { hintInfo, researchProducts } from './content/shop-rules.js';
 
 const DATA = await loadArchiveContent();
@@ -106,19 +106,33 @@ let standingsLoading = false;
 let standingsError = false;
 let observedServerDay = moscowDay();
 
-async function syncRankingName(progress) {
-  if (!vkLaunch || !window.vkBridge) return;
+let rankingsRequest = 0;
+let rankingProfilePending = false;
+let rankingProfileError = '';
+
+async function changeRankingProfile(visible) {
+  if (!vkLaunch || !standings?.profile || rankingProfilePending) return;
+  rankingProfilePending = true;
+  rankingProfileError = '';
+  const {revision} = standings.profile;
+  render(false);
   try {
-    const profile = await window.vkBridge.send('VKWebAppGetUserInfo');
-    const userId = new URLSearchParams(location.search).get('vk_user_id');
-    if (String(profile?.id) !== userId) return;
-    const name = [profile.first_name,profile.last_name].filter(Boolean).join(' ');
-    const photo = profile.photo_100 || null;
-    if (!name || (name === progress.displayName && photo === progress.displayPhoto)) return;
-    await quizProgress.setDisplay({name,photo});
-    if (route.page === 'ratings') void loadRankings();
+    if (visible) {
+      const profile = await window.vkBridge.send('VKWebAppGetUserInfo');
+      const userId = new URLSearchParams(location.search).get('vk_user_id');
+      const name = [profile?.first_name,profile?.last_name].filter(Boolean).join(' ');
+      if (String(profile?.id) !== userId || !name) throw new Error('Профиль VK недоступен.');
+      await quizProgress.setDisplay({visible,revision,consentVersion:rankingConsentVersion,name,photo:profile.photo_100 || null});
+    } else {
+      await quizProgress.setDisplay({visible});
+    }
+    standings = undefined;
   } catch (error) {
+    rankingProfileError = 'Не удалось изменить показ профиля. Попробуйте ещё раз.';
     console.error(error);
+  } finally {
+    rankingProfilePending = false;
+    await loadRankings(true);
   }
 }
 
@@ -1079,19 +1093,39 @@ function personalScore(score) {
   return `<div class="inline spread"><strong>Ваши очки</strong><span>${number(score)}</span></div>`;
 }
 
-async function loadRankings() {
-  if (!databaseProgress || standingsLoading) return;
+async function loadRankings(force = false) {
+  if (!databaseProgress || (standingsLoading && !force)) return;
+  const request = ++rankingsRequest;
   standingsLoading = true;
   standingsError = false;
   try {
-    standings = await quizProgress.rankings();
+    const result = await quizProgress.rankings();
+    if (request === rankingsRequest) standings = result;
   } catch (error) {
-    standingsError = true;
+    if (request === rankingsRequest) standingsError = true;
     console.error(error);
   } finally {
-    standingsLoading = false;
-    if (['ratings','patrons'].includes(route.page)) render(false);
+    if (request === rankingsRequest) {
+      standingsLoading = false;
+      if (['ratings','patrons'].includes(route.page)) render(false);
+    }
   }
+}
+
+function rankingProfile() {
+  const profile = standings?.profile;
+  if (!vkLaunch || !profile) return '';
+  const explanation = profile.visible
+    ? `Другие игроки видят ваше имя и аватар из VK. Если скрыть профиль, в рейтингах останется имя «${profile.alias}» и игровой аватар. Очки и место сохранятся.`
+    : `Другие игроки видят вас как «${profile.alias}» с игровым аватаром. Вы можете показать имя и аватар из VK во всех рейтингах игры. Профиль можно скрыть здесь в любой момент.`;
+  return `<section class="surface stack compact" aria-labelledby="ranking-profile-title">
+    <h2 id="ranking-profile-title">Ваш профиль в рейтингах</h2>
+    <p class="small subtle">${label(explanation)}</p>
+    ${rankingProfileError ? `<p role="alert">${label(rankingProfileError)}</p>` : ''}
+    ${profile.visible
+      ? button('Скрыть профиль VK','hide-ranking-profile',{style:'btn secondary',disabled:rankingProfilePending})
+      : button('Разрешить показ имени и аватара из VK','show-ranking-profile',{style:'btn secondary',disabled:rankingProfilePending})}
+  </section>`;
 }
 
 function rankList(rows) {
@@ -1106,6 +1140,7 @@ function ratings() {
   const current=route.tab || 'reputation';
   const controls=tabs([['reputation','Репутация'],['day','Настрой дня']],current,'rating-tab','Рейтинг');
   if (databaseProgress) return `<div class="stack">${sectionHeading('Рейтинги',controls)}
+    ${rankingProfile()}
     <p class="small subtle">${current==='reputation'?'Очки накапливаются без сброса.':'Суточный рейтинг обновляется в 00:00 МСК.'}</p>
     ${standingsError?note('Не удалось загрузить рейтинг','')+button('Повторить','rankings-retry'):
       !standings?'<p role="status">Загрузка рейтинга…</p>':
@@ -1419,6 +1454,8 @@ const actions = {
   'chapter-next':advanceChapter,
   'rating-tab':id=>nextLocal({tab:id},'rating-tab'),
   'rankings-retry':()=>{void loadRankings();},
+  'show-ranking-profile':()=>{void changeRankingProfile(true);},
+  'hide-ranking-profile':()=>{void changeRankingProfile(false);},
   topup:packages, fund:()=>go('fund'), patrons:()=>{go('patrons');void loadRankings();},
   donate,
   'secret-button':()=>{
@@ -1473,7 +1510,6 @@ export async function startArchive(key, onStorageError) {
       applyDatabaseProgress(progress);
       applyAccountAudio(progress.audioSettings);
       if (state.finds['01'] || (vkLaunch && count(state.discovered))) state.started = true;
-      void syncRankingName(progress);
     }
     Object.keys(storyProgress).forEach(lineId => syncChapters(lineId));
     save();

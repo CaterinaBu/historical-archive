@@ -3,8 +3,8 @@ async function ranking(connection, playerId, day, patrons = false) {
     WITH candidates AS (
       SELECT player.id,
              CASE WHEN $3 THEN player.donations WHEN $2::date IS NULL THEN player.reputation ELSE daily.score END AS score,
-             CASE WHEN $2::date IS NULL THEN player.display_name ELSE daily.name END AS name,
-             CASE WHEN $2::date IS NULL THEN player.display_photo ELSE daily.photo END AS photo
+             COALESCE(player.display_name, 'Сотрудник №' || player.ranking_number) AS name,
+             player.display_photo AS photo
         FROM archive_players AS player
         JOIN archive_players AS viewer ON viewer.id = $1 AND player.vk_app_id IS NOT DISTINCT FROM viewer.vk_app_id
         LEFT JOIN archive_daily_scores AS daily ON daily.player_id = player.id AND daily.day = $2::date
@@ -23,7 +23,11 @@ async function ranking(connection, playerId, day, patrons = false) {
 }
 
 export async function rankings(connection, playerId, date, previousDate) {
+  const { rows: [profile] } = await connection.query(`SELECT
+    'Сотрудник №' || ranking_number AS alias, display_name IS NOT NULL AS visible,
+    ranking_profile_revision AS revision FROM archive_players WHERE id = $1`, [playerId]);
   return {
+    profile,
     reputation: await ranking(connection, playerId, null),
     today: await ranking(connection, playerId, date),
     yesterday: await ranking(connection, playerId, previousDate),
@@ -46,9 +50,8 @@ export async function yesterdayResult(connection, playerId, date) {
 }
 
 export async function addDailyScore(connection, player, date, score) {
-  await connection.query(`INSERT INTO archive_daily_scores (player_id, day, score, name, photo)
-    VALUES ($1, $2, $3, $4, $5)
-    ON CONFLICT (player_id, day) DO UPDATE SET
-      score = archive_daily_scores.score + EXCLUDED.score, name = EXCLUDED.name, photo = EXCLUDED.photo`,
-  [player.id, date, score, player.display_name, player.display_photo]);
+  await connection.query(`INSERT INTO archive_daily_scores (player_id, day, score)
+    VALUES ($1, $2, $3)
+    ON CONFLICT (player_id, day) DO UPDATE SET score = archive_daily_scores.score + EXCLUDED.score`,
+  [player.id, date, score]);
 }
