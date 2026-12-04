@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createDailyQuiz, createQuizBank, sample } from '../questions.js';
-import { displayField } from '../daily.js';
+import { displayField, scienceKey } from '../daily.js';
 import { audioDefaults, balanceFinds, collectionFinds } from '../content/profile-rules.js';
 import { addDailyScore, rankings, yesterdayResult } from './rankings.js';
 import { RequestError } from './request-error.js';
@@ -210,7 +210,11 @@ export function createQuiz(database, data, now = () => new Date()) {
         }
 
         const question = round.questions[position];
-        const correct = choice === question.right;
+        // Daily rounds saved before the pool fix can contain reordered duplicates.
+        const correct = choice === question.right || (round.mode === 'day'
+          && displayField(data.facts[question.fact].field) === 'Область науки'
+          && typeof question.options[choice] === 'string'
+          && scienceKey(question.options[choice]) === scienceKey(question.options[question.right]));
         const hints = round.used_hints[position] ?? {};
         if (choice === hints.exclude?.removed) throw new RequestError(409, 'Этот вариант уже исключён.');
         const retry = round.retry_attempts[position];
@@ -240,7 +244,7 @@ export function createQuiz(database, data, now = () => new Date()) {
               : newPerson ? 'В коллекции появилась новая карточка.' : 'Попробуйте следующий вопрос.',
           },
         };
-        if (correct) receipt.right = question.right;
+        if (correct) receipt.right = choice;
         round.answers.push(receipt);
         const finished = round.answers.length === round.questions.length;
         const isDay = round.mode === 'day';

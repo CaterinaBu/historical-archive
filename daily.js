@@ -2,8 +2,11 @@ export const displayField = field => field.replace(/\s*№\s*\d+$/u, '').trim();
 export const normalize = text => text.normalize('NFKC').toLocaleLowerCase('ru').replace(/ё/g, 'е')
   .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 
+export const scienceKey = value => [...new Set(value.split(';').map(normalize))].sort().join(';');
+
 export function factValueKeys({field,value}) {
   const keys=[normalize(value)];
+  if (displayField(field)==='Область науки') keys.push(scienceKey(value));
   switch (displayField(field)) {
     case 'Государство':
       if (value.includes('/')) keys.push(...value.split('/').map(normalize));
@@ -124,6 +127,7 @@ function dailyAnswer(id,fact) {
 }
 
 function dailyAnswerKey(field,value) {
+  if (field==='Область науки') return scienceKey(value);
   // Avoid showing both a city and that same city with a region as separate answers.
   if (field==='Место рождения'||field==='Место смерти') return normalize(value.split(',')[0]);
   return normalize(value);

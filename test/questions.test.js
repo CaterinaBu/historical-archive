@@ -116,3 +116,19 @@ test('the original story and asset manifests resolve to the resources used by th
     ...Object.values(data.audio).map(asset => asset.src),
   ].map(path => access(new URL(`../${path}`, import.meta.url))));
 });
+
+test('Область науки: перестановка дисциплин не создаёт другой ответ', () => {
+  const pools = dailyValuePools(data);
+  let checked = 0;
+  for (const person of Object.keys(data.people)) {
+    if (!data.people[person].facts.some(id => displayField(data.facts[id].field) === 'Область науки')) continue;
+    for (const q of dailyQuestionRecords(data, person, pools, quiz.factValues)) {
+      if (displayField(data.facts[q.fact].field) !== 'Область науки') continue;
+      const keys = [q.answer, ...q.primary, ...q.fallback].map(value =>
+        value.split(';').map(normalize).sort().join(';'));
+      assert.equal(new Set(keys).size, keys.length, q.fact);
+      checked++;
+    }
+  }
+  assert.ok(checked > 0);
+});
