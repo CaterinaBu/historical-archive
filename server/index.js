@@ -6,12 +6,13 @@ import { extname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { archiveContentPaths, createArchiveContent } from '../content/load.js';
-import { audioDefaults, localFindIds, rankingConsentVersion } from '../content/profile-rules.js';
+import { audioDefaults, localFindIds } from '../content/profile-rules.js';
 import { hintInfo, researchProducts } from '../content/shop-rules.js';
 import { openDatabase } from './database.js';
 import { createQuiz } from './quiz.js';
 import { RequestError } from './request-error.js';
 import { createVkLaunchVerifier } from './vk-launch.js';
+import { createVkLeaderboard, publishVkScore } from './vk-leaderboard.js';
 
 const cookieName = 'archive-local-player';
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
@@ -84,20 +85,6 @@ async function readProfile(request) {
   return { finds: Object.fromEntries(finds.map(id => [id, true])), audio, initialAudio };
 }
 
-async function readDisplay(request) {
-  const { visible, consentVersion, revision, name, photo } = (await readJson(request)) ?? {};
-  if (visible === false) return { visible };
-  if (visible !== true || consentVersion !== rankingConsentVersion || !Number.isSafeInteger(revision) || revision < 0) {
-    throw new RequestError(400, 'Подтвердите показ профиля в рейтингах.');
-  }
-  const displayName = typeof name === 'string' && name.trim().replace(/\s+/g, ' ');
-  if (!displayName || displayName.length > 100) throw new RequestError(400, 'Неверное имя в профиле.');
-  const url = typeof photo === 'string' && URL.canParse(photo) ? new URL(photo) : null;
-  const displayPhoto = url?.protocol === 'https:' && !url.username && !url.password &&
-    /(^|\.)(userapi\.com|vkuserphoto\.ru|vk\.com|vk\.ru)$/i.test(url.hostname) ? url.href : null;
-  return { visible, consentVersion, revision, name: displayName, photo: displayPhoto };
-}
-
 async function readShopCommand(request) {
   const { kind,hint,roundId,position,product,personId,fact,sum } = (await readJson(request)) ?? {};
   const knownHint = typeof hint === 'string' && Object.hasOwn(hintInfo,hint);
@@ -136,7 +123,10 @@ async function handleApi(request, response, url, quiz, vk) {
   const shop = path.match(shopRoute);
   if (request.method === 'PUT' && shop) return json(response, 200, await quiz.shop(player,shop[1],await readShopCommand(request)));
   if (request.method === 'PATCH' && path === '/api/profile') return json(response, 200, await quiz.updateProfile(player, await readProfile(request)));
-  if (request.method === 'PATCH' && path === '/api/display') return json(response, 200, await quiz.setDisplay(player, await readDisplay(request)));
+  if (request.method === 'POST' && path === '/api/rankings/vk-friends') {
+    if (!vk?.leaderboard) throw new RequestError(503, 'Таблица VK пока недоступна.');
+    return json(response, 200, { score: await vk.leaderboard.sync(player) });
+  }
   if (request.method === 'GET' && path === '/api/rankings') return json(response, 200, await quiz.rankings(player));
   if (request.method === 'POST' && path === '/api/day-entry') return json(response, 200, await quiz.dayEntry(player));
   if (request.method === 'POST' && path === '/api/day-notice') {
@@ -156,7 +146,12 @@ async function handleApi(request, response, url, quiz, vk) {
   }
   if (request.method === 'POST' && answer) {
     const { position, choice } = await readAnswer(request);
-    return json(response, 200, await quiz.answer(player, id, position, choice));
+    const receipt = await quiz.answer(player, id, position, choice);
+    json(response, 200, receipt);
+    if (receipt.result && vk?.leaderboard) {
+      void vk.leaderboard.sync(player).catch(error => console.warn('Таблица друзей VK:', error.message));
+    }
+    return;
   }
   if (request.method === 'DELETE' && !answer) return json(response, 200, await quiz.abandon(player, id));
   throw new RequestError(405, 'Метод не поддерживается.');
@@ -185,8 +180,12 @@ async function serveBrowser(request, response, path, index, vkBridge) {
 }
 
 export async function createArchiveServer(database, now = () => new Date(), vkConfig = {}) {
-  const { appId, secret, tunnelHost } = vkConfig;
-  const vk = appId || secret ? { appId, verify: createVkLaunchVerifier(appId, secret, now) } : null;
+  const { appId, secret, tunnelHost, serviceKey, publishScore = publishVkScore } = vkConfig;
+  const vk = appId || secret ? {
+    appId,
+    verify: createVkLaunchVerifier(appId, secret, now),
+    leaderboard: serviceKey?.trim() ? createVkLeaderboard(database, (userId, score) => publishScore(serviceKey.trim(), userId, score)) : null,
+  } : null;
   if (tunnelHost && (!vk || !/^[a-z0-9][a-z0-9.-]+(?::\d+)?$/i.test(tunnelHost))) {
     throw new Error('В VK_TUNNEL_HOST укажите имя тестового хоста без протокола и пути.');
   }
@@ -222,6 +221,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const server = await createArchiveServer(database, undefined, {
       appId: process.env.VK_APP_ID, secret: process.env.VK_APP_SECRET, tunnelHost: process.env.VK_TUNNEL_HOST,
+      serviceKey: process.env.VK_SERVICE_KEY,
     });
     const port = Number(process.env.PORT ?? 3000);
     await new Promise((resolve, reject) => server.listen(port, '127.0.0.1', resolve).once('error', reject));

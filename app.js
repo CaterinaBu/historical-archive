@@ -3,7 +3,7 @@ import { createArchiveAudio } from './audio.js';
 import { displayField } from './daily.js';
 import { createDailyQuiz, createQuizBank, sample } from './questions.js';
 import { quizProgress } from './progress-api.js';
-import { audioDefaults, balanceFinds, collectionFinds, localFindIds, rankingConsentVersion } from './content/profile-rules.js';
+import { audioDefaults, balanceFinds, collectionFinds, localFindIds } from './content/profile-rules.js';
 import { hintInfo, researchProducts } from './content/shop-rules.js';
 
 const DATA = await loadArchiveContent();
@@ -106,33 +106,29 @@ let standingsLoading = false;
 let standingsError = false;
 let observedServerDay = moscowDay();
 
-let rankingsRequest = 0;
-let rankingProfilePending = false;
-let rankingProfileError = '';
+let openingVkLeaderboard = false;
 
-async function changeRankingProfile(visible) {
-  if (!vkLaunch || !standings?.profile || rankingProfilePending) return;
-  rankingProfilePending = true;
-  rankingProfileError = '';
-  const {revision} = standings.profile;
+async function openVkLeaderboard() {
+  if (!vkLaunch || openingVkLeaderboard) return;
+  openingVkLeaderboard = true;
   render(false);
   try {
-    if (visible) {
-      const profile = await window.vkBridge.send('VKWebAppGetUserInfo');
-      const userId = new URLSearchParams(location.search).get('vk_user_id');
-      const name = [profile?.first_name,profile?.last_name].filter(Boolean).join(' ');
-      if (String(profile?.id) !== userId || !name) throw new Error('Профиль VK недоступен.');
-      await quizProgress.setDisplay({visible,revision,consentVersion:rankingConsentVersion,name,photo:profile.photo_100 || null});
-    } else {
-      await quizProgress.setDisplay({visible});
+    const bridge = window.vkBridge;
+    const event = 'VKWebAppShowLeaderBoardBox';
+    if (!bridge || (bridge.supportsAsync && !await bridge.supportsAsync(event))) {
+      showDialog('vk-leaderboard-unavailable','Рейтинг друзей',note('В этой версии VK таблица друзей недоступна','')+button('Закрыть','dismiss'));
+      return;
     }
-    standings = undefined;
+    const {score} = await quizProgress.vkLeaderboard();
+    const result = await bridge.send(event,{user_result:score});
+    if (!result?.success) throw new Error('VK не открыл таблицу друзей.');
   } catch (error) {
-    rankingProfileError = 'Не удалось изменить показ профиля. Попробуйте ещё раз.';
-    console.error(error);
+    showDialog('vk-leaderboard-unavailable','Рейтинг друзей',
+      note(error.status === 503 ? 'Таблица VK пока недоступна.' : 'Не удалось открыть таблицу VK. Попробуйте ещё раз.','')
+        +button('Закрыть','dismiss'));
   } finally {
-    rankingProfilePending = false;
-    await loadRankings(true);
+    openingVkLeaderboard = false;
+    if (route.page === 'ratings') render(false);
   }
 }
 
@@ -1093,46 +1089,26 @@ function personalScore(score) {
   return `<div class="inline spread"><strong>Ваши очки</strong><span>${number(score)}</span></div>`;
 }
 
-async function loadRankings(force = false) {
-  if (!databaseProgress || (standingsLoading && !force)) return;
-  const request = ++rankingsRequest;
+async function loadRankings() {
+  if (!databaseProgress || standingsLoading) return;
   standingsLoading = true;
   standingsError = false;
   try {
-    const result = await quizProgress.rankings();
-    if (request === rankingsRequest) standings = result;
+    standings = await quizProgress.rankings();
   } catch (error) {
-    if (request === rankingsRequest) standingsError = true;
+    standingsError = true;
     console.error(error);
   } finally {
-    if (request === rankingsRequest) {
-      standingsLoading = false;
-      if (['ratings','patrons'].includes(route.page)) render(false);
-    }
+    standingsLoading = false;
+    if (['ratings','patrons'].includes(route.page)) render(false);
   }
-}
-
-function rankingProfile() {
-  const profile = standings?.profile;
-  if (!vkLaunch || !profile) return '';
-  const explanation = profile.visible
-    ? `Другие игроки видят ваше имя и аватар из VK. Если скрыть профиль, в рейтингах останется имя «${profile.alias}» и игровой аватар. Очки и место сохранятся.`
-    : `Другие игроки видят вас как «${profile.alias}» с игровым аватаром. Вы можете показать имя и аватар из VK во всех рейтингах игры. Профиль можно скрыть здесь в любой момент.`;
-  return `<section class="surface stack compact" aria-labelledby="ranking-profile-title">
-    <h2 id="ranking-profile-title">Ваш профиль в рейтингах</h2>
-    <p class="small subtle">${label(explanation)}</p>
-    ${rankingProfileError ? `<p role="alert">${label(rankingProfileError)}</p>` : ''}
-    ${profile.visible
-      ? button('Скрыть профиль VK','hide-ranking-profile',{style:'btn secondary',disabled:rankingProfilePending})
-      : button('Разрешить показ имени и аватара из VK','show-ranking-profile',{style:'btn secondary',disabled:rankingProfilePending})}
-  </section>`;
 }
 
 function rankList(rows) {
   if (!rows.length) return '<p class="small subtle">Результатов пока нет.</p>';
-  return `<div class="stack compact" role="list">${rows.map(({place,score,name,photo,isSelf}) =>
+  return `<div class="stack compact" role="list">${rows.map(({place,score,name,isSelf}) =>
     `<div class="rank-row${isSelf?' current':''}" role="listitem"><span>${number(place)}</span>
-      <span class="rank-avatar">${photo?`<img src="${e(photo)}" alt="" referrerpolicy="no-referrer">`:icon('archive',true)}</span>
+      <span class="rank-avatar">${icon('archive',true)}</span>
       <strong>${label(name ?? (isSelf?'Вы':'Архивист'))}${isSelf&&name?' <span class="small subtle">(вы)</span>':''}</strong><span>${number(score)}</span></div>`).join('')}</div>`;
 }
 
@@ -1140,7 +1116,8 @@ function ratings() {
   const current=route.tab || 'reputation';
   const controls=tabs([['reputation','Репутация'],['day','Настрой дня']],current,'rating-tab','Рейтинг');
   if (databaseProgress) return `<div class="stack">${sectionHeading('Рейтинги',controls)}
-    ${rankingProfile()}
+    ${vkLaunch && current==='reputation'?button('Сравнить с друзьями в VK','vk-friends-ranking',
+      {style:'btn secondary',disabled:openingVkLeaderboard}):''}
     <p class="small subtle">${current==='reputation'?'Очки накапливаются без сброса.':'Суточный рейтинг обновляется в 00:00 МСК.'}</p>
     ${standingsError?note('Не удалось загрузить рейтинг','')+button('Повторить','rankings-retry'):
       !standings?'<p role="status">Загрузка рейтинга…</p>':
@@ -1454,8 +1431,7 @@ const actions = {
   'chapter-next':advanceChapter,
   'rating-tab':id=>nextLocal({tab:id},'rating-tab'),
   'rankings-retry':()=>{void loadRankings();},
-  'show-ranking-profile':()=>{void changeRankingProfile(true);},
-  'hide-ranking-profile':()=>{void changeRankingProfile(false);},
+  'vk-friends-ranking':()=>{void openVkLeaderboard();},
   topup:packages, fund:()=>go('fund'), patrons:()=>{go('patrons');void loadRankings();},
   donate,
   'secret-button':()=>{

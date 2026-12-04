@@ -135,25 +135,6 @@ export function createQuiz(database, data, now = () => new Date()) {
       }
       return {};
     },
-    setDisplay(playerId, {visible, consentVersion, revision, name, photo}) {
-      return database.transaction(async connection => {
-        const player = await lockPlayer(connection, playerId);
-        if (player.vk_app_id === null) throw new RequestError(400, 'Профиль VK доступен только в игре ВКонтакте.');
-        if (!visible) {
-          await connection.query(`UPDATE archive_players SET display_name = NULL, display_photo = NULL,
-            ranking_withdrawn_at = CASE WHEN display_name IS NOT NULL THEN CURRENT_TIMESTAMP ELSE ranking_withdrawn_at END,
-            ranking_profile_revision = ranking_profile_revision + 1 WHERE id = $1`, [playerId]);
-        } else {
-          if (revision !== player.ranking_profile_revision) {
-            throw new RequestError(409, 'Настройка профиля изменилась. Повторите выбор.');
-          }
-          await connection.query(`UPDATE archive_players SET display_name = $2, display_photo = $3,
-            ranking_consent_version = $4, ranking_consented_at = CURRENT_TIMESTAMP, ranking_withdrawn_at = NULL,
-            ranking_profile_revision = ranking_profile_revision + 1 WHERE id = $1`, [playerId,name,photo,consentVersion]);
-        }
-        return {};
-      });
-    },
     rankings(playerId) {
       const date = dateFor(now);
       return database.transaction(connection => rankings(connection,playerId,date,dateString(asDayNumber(date)-1)));

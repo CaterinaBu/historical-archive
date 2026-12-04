@@ -21,7 +21,7 @@ async function request(path, method = 'GET', body, keepalive = false) {
 export const quizProgress = {
   load: () => request('progress'),
   saveProfile: profile => request('profile', 'PATCH', profile, true),
-  setDisplay: display => request('display', 'PATCH', display),
+  vkLeaderboard: () => request('rankings/vk-friends', 'POST'),
   dayEntry: () => request('day-entry', 'POST'),
   acknowledge: notice => request('day-notice', 'POST', notice, true),
   rankings: () => request('rankings'),

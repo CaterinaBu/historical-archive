@@ -3,8 +3,7 @@ async function ranking(connection, playerId, day, patrons = false) {
     WITH candidates AS (
       SELECT player.id,
              CASE WHEN $3 THEN player.donations WHEN $2::date IS NULL THEN player.reputation ELSE daily.score END AS score,
-             COALESCE(player.display_name, 'Сотрудник №' || player.ranking_number) AS name,
-             player.display_photo AS photo
+             'Сотрудник №' || player.ranking_number AS name
         FROM archive_players AS player
         JOIN archive_players AS viewer ON viewer.id = $1 AND player.vk_app_id IS NOT DISTINCT FROM viewer.vk_app_id
         LEFT JOIN archive_daily_scores AS daily ON daily.player_id = player.id AND daily.day = $2::date
@@ -17,17 +16,13 @@ async function ranking(connection, playerId, day, patrons = false) {
       SELECT *, RANK() OVER (ORDER BY score DESC)::integer AS place,
              ROW_NUMBER() OVER (ORDER BY score DESC, id) AS sequence FROM candidates
     )
-    SELECT place, score, name, photo, id = $1 AS "isSelf"
+    SELECT place, score, name, NULL::text AS photo, id = $1 AS "isSelf"
       FROM ranked WHERE sequence <= 50 OR id = $1 ORDER BY sequence`, [playerId, day, patrons]);
   return rows;
 }
 
 export async function rankings(connection, playerId, date, previousDate) {
-  const { rows: [profile] } = await connection.query(`SELECT
-    'Сотрудник №' || ranking_number AS alias, display_name IS NOT NULL AS visible,
-    ranking_profile_revision AS revision FROM archive_players WHERE id = $1`, [playerId]);
   return {
-    profile,
     reputation: await ranking(connection, playerId, null),
     today: await ranking(connection, playerId, date),
     yesterday: await ranking(connection, playerId, previousDate),

@@ -221,12 +221,12 @@ test('daily game survives Moscow midnight and credits each account and day once'
   try {
     server = await launch(database,() => date,{appId,secret});
     await Promise.all(['1001','1002','1003'].map(user => request(user,'progress')));
-    const alias = (await request('1002','rankings')).profile.alias;
+    const {settingsProfile} = await request('1002','progress');
+    const alias = (await request('1002','rankings')).reputation.find(row => row.isSelf).name;
     assert.match(alias,/^Сотрудник №[0-9]+$/);
-    const publicProfile = {visible:true,consentVersion:'1',revision:0,name:'Борис Тестов',
-      photo:'https://sun9-1.userapi.com/test.jpg'};
-    await api(server,'display',{...launchFor('1002'),method:'PATCH',body:{name:'Борис Тестов'},status:400});
-    await request('1002','display','PATCH',publicProfile);
+    await database.query("UPDATE archive_players SET display_name = 'Old Name', display_photo = 'old-photo' WHERE id = $1",
+      [settingsProfile]);
+    await api(server,'display',{...launchFor('1002'),method:'PATCH',body:{name:'Old Name'},status:404});
     assert.equal((await enter('1001')).earned,0);
     const first = await start('1001');
     const second = await start('1002');
@@ -251,16 +251,10 @@ test('daily game survives Moscow midnight and credits each account and day once'
     assert.notEqual(newDay.dailyPerson,first.person);
     assert.equal(newDay.daily,0);
     assert.equal(newDay.yesterdayResult,null);
-    const named = await request('1001','rankings');
-    assert.deepEqual(named.yesterday.map(row => [row.place,row.score]),[[1,1],[1,1]]);
-    assert.ok(named.yesterday.some(row => row.name === publicProfile.name && row.photo === publicProfile.photo));
-    await request('1002','display','PATCH',{visible:false},'mobile');
     const yesterday = await request('1001','rankings');
-    assert.deepEqual(yesterday.yesterday.map(row => [row.place,row.score]),named.yesterday.map(row => [row.place,row.score]));
+    assert.deepEqual(yesterday.yesterday.map(row => [row.place,row.score]),[[1,1],[1,1]]);
     assert.ok(yesterday.yesterday.some(row => row.name === alias && row.photo === null));
-    assert.ok(yesterday.yesterday.every(row => row.name !== publicProfile.name && row.photo !== publicProfile.photo));
-    await api(server,'display',{...launchFor('1002'),method:'PATCH',body:{...publicProfile,revision:1},status:409});
-    assert.deepEqual((await request('1002','rankings')).profile,{alias,visible:false,revision:2});
+    assert.ok(yesterday.yesterday.every(row => row.name !== 'Old Name' && row.photo === null));
     assert.deepEqual((await request('1002','progress')).yesterdayResult,{place:1,score:1});
 
     const result = await finish('1001',first.id,1,1);
@@ -300,6 +294,44 @@ test('daily game survives Moscow midnight and credits each account and day once'
     assert.equal(afterAbsence.earned,170);
     assert.equal(afterAbsence.finds['26'],true);
     assert.notEqual(afterAbsence.salaryJoke,desktop.salaryJoke);
+  } finally {
+    await server?.close();
+    await database.close();
+  }
+});
+
+test('VK friends leaderboard publishes only the authenticated account reputation and retries failures', async () => {
+  const database = await openDatabase({ directory: 'memory://' });
+  const date = new Date('2026-12-04T13:05:00Z');
+  const appId = '11000001';
+  const secret = 'vk-leaderboard-test';
+  const launchFor = user => {
+    const canonical = `vk_app_id=${appId}&vk_ts=${Math.floor(+date / 1000)}&vk_user_id=${user}`;
+    return {authorization:`Bearer ${canonical}&sign=${createHmac('sha256',secret).update(canonical).digest('base64url')}`};
+  };
+  const posted = [];
+  let server;
+  try {
+    server = await launch(database,() => date,{appId,secret,serviceKey:'service-key-test',
+      async publishScore(key,userId,score) {
+        posted.push({key,userId,score});
+        if (posted.length === 1) throw new Error('VK temporarily unavailable');
+      },
+    });
+    const start = user => api(server,'progress',launchFor(user));
+    const send = (user,status = 200) => api(server,'rankings/vk-friends',{...launchFor(user),method:'POST',
+      body:{score:900,userId:'1002'},status});
+    const {payload:player} = await start('1001');
+    await start('1002');
+    await api(server,'rankings/vk-friends',{method:'POST',status:401});
+    assert.deepEqual((await send('1001')).payload,{score:0});
+    assert.deepEqual(posted,[]);
+    await database.query('UPDATE archive_players SET reputation = 7 WHERE id = $1',[player.settingsProfile]);
+    await send('1001',503);
+    assert.deepEqual((await send('1001')).payload,{score:7});
+    assert.deepEqual((await send('1001')).payload,{score:7});
+    assert.deepEqual((await send('1002')).payload,{score:0});
+    assert.deepEqual(posted,[{key:'service-key-test',userId:'1001',score:7},{key:'service-key-test',userId:'1001',score:7}]);
   } finally {
     await server?.close();
     await database.close();
