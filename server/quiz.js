@@ -88,7 +88,7 @@ export function createQuiz(database, data, now = () => new Date()) {
         if (!ticket) {
           const current=result.mode==='day' ? asDayNumber(date)-result.day<=1 : player.last_normal_result?.roundId===id;
           if (!current || (reward ? !(result.reward+result.bonus) :
-             result.adBonus || player.ad_rounds<3 || +new Date(player.ad_after)>+now()))
+             round.ad_inter_at || result.adBonus || player.ad_rounds<3 || +new Date(player.ad_after)>+now()))
             return {ticket:null};
           const token=reward && round.reward_ticket || randomUUID();
           await db.query(`UPDATE archive_quiz_rounds SET ${column}=$2 WHERE id=$1 AND player_id=$3`,[id,token,playerId]);
@@ -99,7 +99,7 @@ export function createQuiz(database, data, now = () => new Date()) {
         const bonus=reward ? result.reward+result.bonus : 0;
         if (reward) result.adBonus=bonus;
         const finds=Object.fromEntries(balanceFinds({...player,earned:player.earned+bonus}).map(k=>[k,true]));
-        await db.query(`UPDATE archive_quiz_rounds SET answers=$2::jsonb, ${column}=NULL WHERE id=$1 AND player_id=$3`,[id,JSON.stringify(round.answers),playerId]);
+        await db.query(`UPDATE archive_quiz_rounds SET answers=$2::jsonb, ${reward?"ad_reward_at":"ad_inter_at"}=CURRENT_TIMESTAMP, ${column}=NULL WHERE id=$1 AND player_id=$3`,[id,JSON.stringify(round.answers),playerId]);
         await db.query(`UPDATE archive_players SET ad_rounds=0, ad_after=$2, earned=earned+$3,
           finds=finds || $4::jsonb, last_normal_result=COALESCE($5::jsonb,last_normal_result) WHERE id=$1`,
           [playerId,new Date(+now()+30000),bonus,JSON.stringify(finds),

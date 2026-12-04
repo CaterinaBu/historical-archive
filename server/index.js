@@ -9,6 +9,7 @@ import { archiveContentPaths, createArchiveContent } from '../content/load.js';
 import { audioDefaults, localFindIds } from '../content/profile-rules.js';
 import { hintInfo, researchProducts } from '../content/shop-rules.js';
 import { openDatabase } from './database.js';
+import { createOrders } from './orders.js';
 import { createQuiz } from './quiz.js';
 import { RequestError } from './request-error.js';
 import { createVkLaunchVerifier } from './vk-launch.js';
@@ -103,11 +104,13 @@ async function handleApi(request, response, url, quiz, vk) {
   const path = url.pathname;
   const loadProgress = request.method === 'GET' && path === '/api/progress';
   let player;
+  if (vk && path==='/api/vk/orders' && request.method==='POST')
+    return json(response,200,await vk.orders.notify(request));
   if (vk) {
     const userId = vk.verify(request.headers.authorization);
     if (!userId) throw new RequestError(401, 'Откройте игру заново из ВКонтакте.');
     player = await quiz.vkPlayer(vk.appId, userId, loadProgress);
-    if (loadProgress) return json(response, 200, { ...await quiz.progress(player), settingsProfile: player });
+    if (loadProgress) return json(response, 200, { ...await quiz.progress(player), communitySupport:vk.communitySupport, paymentMode:vk.orders.mode(userId), settingsProfile: player });
   } else {
     player = request.headers.cookie?.match(playerCookie)?.[1];
   }
@@ -120,6 +123,8 @@ async function handleApi(request, response, url, quiz, vk) {
     return json(response, 200, await quiz.progress(id));
   }
   if (!player) throw new RequestError(401, 'Откройте игру, чтобы начать тестовую сессию.');
+  if (vk && request.method==='GET' && /^\/api\/orders\/[1-9]\d*$/.test(path))
+    return json(response,200,await vk.orders.status(player,path.split('/').pop()));
   const ad=path.match(new RegExp(`^/api/ad/(${uuid})/(reward|interstitial)$`));
   if (vk && ad && request.method==='POST')
     return json(response,200,await quiz.ad(player,ad[1],ad[2],request.headers['x-ad-ticket']));
@@ -186,6 +191,7 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
   const { appId, secret, tunnelHost, serviceKey, publishScore = publishVkScore } = vkConfig;
   const vk = appId || secret ? {
     appId,
+    orders:createOrders(database,vkConfig), communitySupport:vkConfig.communitySupport===true,
     verify: createVkLaunchVerifier(appId, secret, now),
     leaderboard: serviceKey?.trim() ? createVkLeaderboard(database, (userId, score) => publishScore(serviceKey.trim(), userId, score)) : null,
   } : null;
@@ -224,7 +230,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const server = await createArchiveServer(database, undefined, {
       appId: process.env.VK_APP_ID, secret: process.env.VK_APP_SECRET, tunnelHost: process.env.VK_TUNNEL_HOST,
-      serviceKey: process.env.VK_SERVICE_KEY,
+      serviceKey: process.env.VK_SERVICE_KEY, paymentMode:process.env.VK_PAYMENT_MODE, testUser:process.env.VK_PAYMENT_TEST_USER, communitySupport:process.env.VK_COMMUNITY_SUPPORT==="on",
     });
     const port = Number(process.env.PORT ?? 3000);
     await new Promise((resolve, reject) => server.listen(port, '127.0.0.1', resolve).once('error', reject));

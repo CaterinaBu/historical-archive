@@ -25,6 +25,7 @@ export const quizProgress = {
   dayEntry: () => request('day-entry', 'POST'),
   acknowledge: notice => request('day-notice', 'POST', notice, true),
   rankings: () => request('rankings'),
+  order: id => request("orders/"+id),
   ad: (id,format,ticket) => request(`ad/${id}/${format}`,'POST',undefined,Boolean(ticket),ticket),
   shop: (id, command) => request(`shop/${id}`, 'PUT', command),
   start: (id, mode) => request(`quiz/${id}${mode === 'day' ? '?mode=day' : ''}`, 'PUT'),

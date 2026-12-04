@@ -5,7 +5,7 @@ import { displayField } from './daily.js';
 import { createDailyQuiz, createQuizBank, sample } from './questions.js';
 import { quizProgress } from './progress-api.js';
 import { audioDefaults, balanceFinds, collectionFinds, localFindIds } from './content/profile-rules.js';
-import { hintInfo, researchProducts } from './content/shop-rules.js';
+import { packs, hintInfo, researchProducts } from './content/shop-rules.js';
 
 const DATA = await loadArchiveContent();
 const app = document.querySelector('#app');
@@ -61,12 +61,6 @@ const tutorialStep = DATA.story.prologue.cards.length - 1;
 const quizBank = createQuizBank(DATA);
 const dailyQuiz = createDailyQuiz(DATA,quizBank.factValues);
 const dailyPerson=()=>databaseProgress?serverDay.person:dailyQuiz.person(state.calendarDay);
-const packs = [
-  ['Мелочь из кармана',100,1,'Нашли в кармане служебного пиджака.'],
-  ['Внеплановая премия',1000,8,'Бухгалтерия отрицает свою причастность.'],
-  ['Бюджет согласован',3500,25,'Подпись директора подозрительно похожа на вашу.'],
-  ['Бухгалтерия капитулировала',15000,75,'Вы вытрясли из бухгалтерии всё. Даже степлер.']
-];
 const roots = [
   ['home','Рабочий стол','archive'], ['collection','Коллекция','cards'], ['story','Сюжет','story'],
   ['ratings','Рейтинги','trophy'], ['shop','Магазин','bag'], ['about','Об игре','info'],
@@ -835,15 +829,16 @@ function adOffer(r) {
   if (!databaseProgress || document.body.dataset.platform!=='vk' || !r.roundId) return '';
   if (r.adBonus) return '<p>Скрепки удвоены.</p>';
   if (offer?.id!==r.roundId || Date.now()-offer.time>60000 && !quizRequestPending && !offer.ticket) {
-    const item=offer={id:r.roundId,time:Date.now()};
+    const item=offer={id:r.roundId,result:r,time:Date.now()};
     try { item.ticket=localStorage.getItem(pendingKey(item.id)); } catch {}
-    if (!item.ticket && r.reward+r.bonus>0) available(window.vkBridge,'reward').then(ok=>{
+    let checked=Promise.resolve();
+    if (!item.ticket && r.reward+r.bonus>0) checked=available(window.vkBridge,'reward').then(ok=>{
       item.reward=ok;
       const slot=document.getElementById('reward-slot');
       if (slot && !quizRequestPending && offer===item && getResult()?.roundId===item.id) slot.innerHTML=rewardButton(r);
     });
-    if (!item.ticket && state.adRounds>=3 && r.mode==='normal')
-      available(window.vkBridge,'interstitial').then(ok=>{item.inter=ok;});
+    if (!item.ticket && state.adRounds>=3)
+      checked.then(()=>available(window.vkBridge,'interstitial')).then(ok=>{item.inter=ok;});
   }
   return '<div id="reward-slot" aria-live="polite">'+rewardButton(r)+'</div>';
 }
@@ -880,11 +875,13 @@ function doubleReward() {
   });
 }
 async function loadRound(id,mode) {
-  const r=route.page==='result' && getResult();
+  const home=route.page==='home';
+  const r=home ? offer?.result : route.page==='result' && getResult();
   if (mode!=='normal' || !r || !offer?.inter || offer.id!==r.roundId || r.adBonus ||
       offer.ticket || Date.now()-offer.time>60000 || document.hidden) return quizProgress.start(id,mode);
   offer.inter=false;
-  const slot=document.getElementById('reward-slot');
+  const slot=home ? app.querySelector('[data-action=start]') : document.getElementById('reward-slot');
+  const previous=slot?.innerHTML;
   if (!slot) return quizProgress.start(id,mode);
   slot.textContent='Загружаем следующую партию…';
   slot.scrollIntoView({block:'center'});
@@ -898,7 +895,7 @@ async function loadRound(id,mode) {
     }
     if (next.status==='rejected') throw next.reason;
     return next.value;
-  } finally { slot.innerHTML=rewardButton(r); }
+  } finally { slot.innerHTML=home ? previous : rewardButton(r); }
 }
 function results() {
   const r=getResult();
@@ -1210,7 +1207,7 @@ function ratings() {
 }
 function shop() {
   return `<div class="stack">${heading('Магазин',`Баланс · ${amount(money())}`)}
-   ${databaseProgress?'':listItem('Пополнить баланс','Пакеты скрепок за голоса VK','topup','','clip')}
+   ${databaseProgress&&!paymentMode?'':listItem('Пополнить баланс','Пакеты скрепок за голоса VK','topup','','clip')}
    <section class="stack" aria-labelledby="shop-hints">
     <h2 id="shop-hints">Подсказки</h2>
     <div class="categories">${Object.entries(hintInfo).map(([id,item])=>listItem(item.name,`В запасе: ${state.inventory[id]} · ${amount(item.before)}`,'prebuy',id,'info')).join('')}</div>
@@ -1232,15 +1229,56 @@ function purchaseDialog(title,description,price,action,id) {
       <div class="buttons">${button('Отмена','dismiss',{style:'btn secondary'})}${button('Подтвердить покупку',action,{id})}</div>`);
     return;
   }
+  returnPurchase={route,session,index:session?.index,args:[title,description,price,action,id]};
   showDialog('poor','Не хватает скрепок',`<p>${label(`${title}. Нужно ${amount(price)}. На балансе ${amount(money())}.`)}</p><p class="small subtle">${label(description)}</p>
-      <div class="buttons">${button('Вернуться','dismiss',{style:'btn secondary'})}</div>`);
+      <div class="buttons">${paymentMode?button('Пополнить баланс','topup'):''}${button('Вернуться','dismiss',{style:'btn secondary'})}</div>`);
+}
+let communitySupport, paymentMode, returnPurchase, waitingOrder;
+async function buyPack(id) {
+  if (!paymentMode || quizRequestPending || waitingOrder || !packs.some(([,n])=>String(n)===id)) return;
+  quizRequestPending=true;
+  let result;
+  try {
+    const bridge=window.vkBridge;
+    if(await bridge?.supportsAsync?.('VKWebAppShowOrderBox'))
+      result=await bridge.send('VKWebAppShowOrderBox',{type:'item',item:'clips_'+id});
+  } catch {} finally { quizRequestPending=false; }
+  if(result?.status==='cancel') return;
+  if(result?.status!=='success' || !/^[1-9]\d*$/.test(result.order_id)) {
+    showDialog('order','Нет подтверждения оплаты','<p>Если голоса списались, проверьте баланс перед повторной покупкой.</p>'+button('Проверить баланс','check-order'));
+    return;
+  }
+  waitingOrder=String(result.order_id);
+  try { localStorage.setItem(storageKey+'-order-'+paymentMode,waitingOrder); } catch {}
+  checkOrder();
+}
+function checkOrder() {
+  performQuizRequest(async()=>{
+    const order=waitingOrder ? await quizProgress.order(waitingOrder) : null;
+    return {order,progress:await quizProgress.load()};
+  },({order,progress})=>{
+    applyDatabaseProgress(progress,true);
+    render();
+    if(order?.state==='pending') {
+      showDialog('order','Ожидаем подтверждение VK','<p>Повторно оплачивать заказ не нужно. Можно закрыть окно и проверить заказ в магазине позже.</p>'+button('Проверить заказ','check-order'));
+      return;
+    }
+    waitingOrder=null;
+    try { localStorage.removeItem(storageKey+'-order-'+paymentMode); } catch {}
+    const message=!order?'Баланс обновлён':order.state==='chargeable'?
+      (order.test?'Тестовый заказ подтверждён. Баланс не изменён.':'Начислено: '+amount(order.clips)):
+      order.state==='refunded'?'Заказ возвращён':'Заказ отменён';
+    showDialog('order',message,'<p>Баланс · '+amount(money())+'</p>'+button('Продолжить','order-done'));
+  });
 }
 function packages() {
+  if(modalKey!=='poor') returnPurchase=null;
+  if(waitingOrder) return checkOrder();
   const body = packs.map(([title, clips, votes, description]) =>
     `<div class="surface stack compact"><h3>${label(title)}</h3>
       <p>${label(`${amount(clips)} · ${votes} ${votes===1?'голос':'голосов'} VK`)}</p>
-      <p class="small subtle">${label(description)}</p></div>`).join('');
-  showDialog('packages','Пополнение баланса',`<p>Пополнение будет доступно в VK после подключения оплаты.</p>
+      <p class="small subtle">${label(description)}</p>${paymentMode?button('Купить','buy-pack',{id:String(clips)}):''}</div>`).join('');
+  showDialog('packages','Пополнение баланса',`<p>${paymentMode==='test'?'Тестовые заказы не изменяют баланс.':paymentMode?'Оплата голосами VK.':'Оплата пока недоступна.'}</p>
     <div class="stack compact">${body}</div>
     <p class="small subtle">${label('Купленные скрепки ничем не отличаются от заработанных и подходят для любых покупок в магазине. Единственное исключение — их нельзя перечислить в «Фонд моральной поддержки архива».')}</p>`);
 }
@@ -1249,7 +1287,7 @@ function fund() {
   return `<div class="stack">${heading('Фонд моральной поддержки архива')}
    <div class="surface stack compact">
     <p>${label('Если хочется поддержать игру без денежного взноса, можно перечислить в фонд скрепки, которые вы заработали в игре. Это ваш способ сказать архиву «Я играю и хочу, чтобы вы продолжали».')}</p>
-    <p>Купленные скрепки фонд не принимает. Денежные взносы принимают отдельно, в <a href="${e(communityUrl)}" target="_blank" rel="noopener noreferrer">сообществе игры во ВКонтакте</a>.</p>
+    <p>Купленные скрепки фонд не принимает. ${communitySupport?'Денежные взносы принимают отдельно, в':'Новости и контакты — в'} <a href="${e(communityUrl)}" target="_blank" rel="noopener noreferrer">сообществе игры во ВКонтакте</a>.</p>
    </div>
    <div class="surface stack">
      <div class="stack compact">
@@ -1506,6 +1544,13 @@ const actions = { double:doubleReward,
   'rating-tab':id=>nextLocal({tab:id},'rating-tab'),
   'rankings-retry':()=>{void loadRankings();},
   'vk-friends-ranking':()=>{void openVkLeaderboard();},
+  'buy-pack':buyPack, 'check-order':checkOrder,
+  'order-done':()=>{
+    const back=returnPurchase;
+    returnPurchase=null;
+    if(back && back.route===route && back.session===session && back.index===session?.index) purchaseDialog(...back.args);
+    else closeDialog();
+  },
   topup:packages, fund:()=>go('fund'), patrons:()=>{go('patrons');void loadRankings();},
   donate,
   'secret-button':()=>{
@@ -1538,6 +1583,9 @@ export async function startArchive(key, onStorageError) {
   try {
     const progress = databaseProgress ? await quizProgress.load() : null;
     storageKey = progress?.settingsProfile ? `${key}-${progress.settingsProfile}` : key;
+    paymentMode=progress?.paymentMode;
+    communitySupport=progress?.communitySupport;
+    try { waitingOrder=localStorage.getItem(storageKey+'-order-'+paymentMode); } catch {}
     let raw;
     try {
       raw = localStorage.getItem(storageKey);

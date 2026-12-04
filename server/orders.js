@@ -1,0 +1,72 @@
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { packs } from '../content/shop-rules.js';
+
+const error=(error_code,error_msg,critical=1)=>({error:{error_code,error_msg,critical}});
+const invalid=()=>error(20,'Invalid order');
+const positive=value=>/^[1-9][0-9]*$/.test(value)&&Number.isSafeInteger(Number(value));
+
+export function createOrders(database,{appId,secret,paymentMode,testUser}) {
+  const live=paymentMode==='live';
+  const tester=id=>paymentMode==='test' && positive(testUser) && String(id)===String(testUser);
+  return {
+    mode:id=>live?'live':tester(id)?'test':null,
+    async status(player,id) {
+      const {rows}=await database.query('SELECT state, clips, test FROM archive_orders WHERE player=$1 AND order_id=$2 AND test=$3',[player,id,!live]);
+      return rows[0]??{state:'pending'};
+    },
+    async notify(request) {
+      if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers['content-type']??'')) return invalid();
+      const parts=[];
+      let bytes=0;
+      for await(const part of request) {
+        bytes+=part.length;
+        if(bytes>32768) return invalid();
+        parts.push(part);
+      }
+      const fields=new URLSearchParams(Buffer.concat(parts).toString());
+      const p=Object.fromEntries(fields);
+      if ([...fields].length!==Object.keys(p).length || !/^[a-f0-9]{32}$/i.test(p.sig??'')) return invalid();
+      fields.delete('sig');
+      fields.sort();
+      const hash=createHash('md5');
+      for(const [key,value] of fields) hash.update(key+'='+value);
+      if (!timingSafeEqual(hash.update(secret).digest(),Buffer.from(p.sig,'hex'))) return error(10,'Invalid signature');
+      const test=p.notification_type?.endsWith('_test');
+      const kind=p.notification_type?.replace(/_test$/,'');
+      if (p.app_id!==String(appId)||!positive(p.user_id)||p.receiver_id!==p.user_id||
+          !positive(p.order_id)||!['get_item','order_status_change'].includes(kind)) return invalid();
+      const allowed=test?tester(p.user_id):live;
+      const sku=kind==='get_item'?p.item:p.item_id;
+      const pack=packs.find(([,clips])=>'clips_'+clips===sku);
+      if(!pack) return error(20,'Unknown item');
+      const [title,clips,price]=pack;
+      if(kind==='get_item') return allowed?{response:{title,price,item_id:sku}}:invalid();
+      if(p.item_price!==String(price)||!['chargeable','refunded','canceled'].includes(p.status)) return invalid();
+      return database.transaction(async db=>{
+        const {rows:[player]}=await db.query('SELECT id,paid FROM archive_players WHERE vk_app_id=$1 AND vk_user_id=$2 FOR UPDATE',[p.app_id,p.user_id]);
+        if(!player) return invalid();
+        const key=[p.app_id,test,p.order_id];
+        const {rows:[old]}=await db.query('SELECT * FROM archive_orders WHERE app=$1 AND test=$2 AND order_id=$3',key);
+        const ack=receipt=>({response:{order_id:Number(p.order_id),app_order_id:receipt}});
+        if(old) {
+          if(old.player!==player.id||old.sku!==sku||old.votes!==price) return invalid();
+          if(old.state===p.status) return ack(old.receipt);
+          if(p.status==='chargeable') return invalid();
+          if(old.state!=='chargeable') return ack(old.receipt);
+          // Never debit earned clips or create a negative wallet.
+          const reversed=Math.min(player.paid,old.credited);
+          await db.query('UPDATE archive_players SET paid=paid-$2 WHERE id=$1',[player.id,reversed]);
+          await db.query('UPDATE archive_orders SET state=$2,reversed=$3,review_needed=$4,changed_at=now() WHERE receipt=$1',
+            [old.receipt,p.status,reversed,reversed<old.credited]);
+          return ack(old.receipt);
+        }
+        if(!allowed) return invalid();
+        const credit=!test && p.status==='chargeable'?clips:0;
+        const {rows:[row]}=await db.query(`INSERT INTO archive_orders(app,test,order_id,player,sku,votes,clips,state,credited)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING receipt`,[...key,player.id,sku,price,clips,p.status,credit]);
+        if(credit) await db.query('UPDATE archive_players SET paid=paid+$2 WHERE id=$1',[player.id,credit]);
+        return ack(row.receipt);
+      });
+    }
+  };
+}
