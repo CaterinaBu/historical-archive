@@ -1,3 +1,4 @@
+import {paymentAdmin} from '../server/refunds.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
@@ -52,5 +53,34 @@ test('Signed VK orders: catalog, duplicate, refund, cancellation and sandbox iso
     assert.deepEqual(await balance(),{earned:60,paid:0});
     assert.ok((await send({order_id:18})).error);
     assert.equal((await live.status(id,'17')).state,'refunded');
+    const paid=await send({order_id:19});
+    const receipt=paid.response.app_order_id;
+    let calls=0,remoteStatus='charged',buyer=999;
+    const admin=paymentAdmin(db,{...config,paymentMode:'live',serviceKey:'fixture',paymentAdminId:'789'},async(key,method,p)=>{
+      if(method==='getById') return {response:[{id:19,user_id:buyer,receiver_id:456,amount:1,app_order_id:receipt,status:remoteStatus}]};
+      assert.equal(p.action,'refund');
+      calls++;
+      throw new Error('lost response');
+    });
+    const list=new URL('http://localhost/api/admin/payments?q=19');
+    const invoke=(user,action)=>admin.handle(user,'POST',new URL(list.pathname+'/'+receipt+'/19/'+action,list));
+    await assert.rejects(admin.handle('456','GET',list));
+    await assert.rejects(invoke('456','refund'));
+    assert.equal((await admin.handle('789','GET',list)).rows.length,1);
+    await assert.rejects(invoke('789','refund'));
+    assert.equal(calls,0);
+    buyer=456;
+    await Promise.allSettled([invoke('789','refund'),invoke('789','refund')]);
+    assert.equal(calls,1);
+    assert.equal((await balance()).paid,100);
+    remoteStatus='refunded';
+    await invoke('789','verify');
+    assert.ok((await send({order_id:19,status:'refunded',item_id:'',item_price:''})).response);
+    assert.deepEqual(await balance(),{earned:60,paid:0});
+    const next=await send({order_id:20});
+    const normal=paymentAdmin(db,{...config,paymentMode:'live',serviceKey:'fixture',paymentAdminId:'789'},async(key,m)=>
+      m==='getById'?{response:[{id:20,user_id:456,receiver_id:456,amount:1,app_order_id:next.response.app_order_id,status:'charged'}]}:{response:'refunded'});
+    await normal.handle('789','POST',new URL(list.pathname+'/'+next.response.app_order_id+'/20/refund',list));
+    assert.deepEqual(await balance(),{earned:60,paid:0});
   } finally {await db.close();}
 });

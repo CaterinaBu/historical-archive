@@ -1,3 +1,4 @@
+import {paymentAdmin} from './refunds.js';
 import { randomUUID } from 'node:crypto';
 import { readFile, stat } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
@@ -109,8 +110,12 @@ async function handleApi(request, response, url, quiz, vk) {
   if (vk) {
     const userId = vk.verify(request.headers.authorization);
     if (!userId) throw new RequestError(401, 'Откройте игру заново из ВКонтакте.');
+    if(path.startsWith('/api/admin/')) {
+      if(!vk.verify(request.headers.authorization,900)) throw new RequestError(401,'Откройте игру заново для доступа к платежам.');
+      return json(response,200,await vk.admin.handle(userId,request.method,url));
+    }
     player = await quiz.vkPlayer(vk.appId, userId, loadProgress);
-    if (loadProgress) return json(response, 200, { ...await quiz.progress(player), communitySupport:vk.communitySupport, paymentMode:vk.orders.mode(userId), settingsProfile: player });
+    if (loadProgress) return json(response, 200, { ...await quiz.progress(player), communitySupport:vk.communitySupport, paymentAdmin:vk.admin.allowed(userId), paymentMode:vk.orders.mode(userId), settingsProfile: player });
   } else {
     player = request.headers.cookie?.match(playerCookie)?.[1];
   }
@@ -191,7 +196,7 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
   const { appId, secret, tunnelHost, serviceKey, publishScore = publishVkScore } = vkConfig;
   const vk = appId || secret ? {
     appId,
-    orders:createOrders(database,vkConfig), communitySupport:vkConfig.communitySupport===true,
+    admin:paymentAdmin(database,vkConfig), orders:createOrders(database,vkConfig), communitySupport:vkConfig.communitySupport===true,
     verify: createVkLaunchVerifier(appId, secret, now),
     leaderboard: serviceKey?.trim() ? createVkLeaderboard(database, (userId, score) => publishScore(serviceKey.trim(), userId, score)) : null,
   } : null;
@@ -230,7 +235,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const server = await createArchiveServer(database, undefined, {
       appId: process.env.VK_APP_ID, secret: process.env.VK_APP_SECRET, tunnelHost: process.env.VK_TUNNEL_HOST,
-      serviceKey: process.env.VK_SERVICE_KEY, paymentMode:process.env.VK_PAYMENT_MODE, testUser:process.env.VK_PAYMENT_TEST_USER, communitySupport:process.env.VK_COMMUNITY_SUPPORT==="on",
+      paymentAdminId:process.env.VK_PAYMENT_ADMIN_ID, serviceKey: process.env.VK_SERVICE_KEY, paymentMode:process.env.VK_PAYMENT_MODE, testUser:process.env.VK_PAYMENT_TEST_USER, communitySupport:process.env.VK_COMMUNITY_SUPPORT==="on",
     });
     const port = Number(process.env.PORT ?? 3000);
     await new Promise((resolve, reject) => server.listen(port, '127.0.0.1', resolve).once('error', reject));

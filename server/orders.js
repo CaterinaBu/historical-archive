@@ -1,3 +1,4 @@
+import {reverse} from './refunds.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { packs } from '../content/shop-rules.js';
 
@@ -38,6 +39,13 @@ export function createOrders(database,{appId,secret,paymentMode,testUser}) {
       if (p.app_id!==String(appId)||!positive(p.user_id)||p.receiver_id!==p.user_id||
           !positive(p.order_id)||!['get_item','order_status_change'].includes(kind)) return invalid();
       const allowed=test?tester(p.user_id):live;
+      // Missing refund details may only be resolved from a previously recorded order.
+      if(kind==='order_status_change' && p.status==='refunded' && (!p.item_id || !p.item_price)) {
+        const {rows:[saved]}=await database.query('SELECT sku,votes FROM archive_orders WHERE app=$1 AND test=$2 AND order_id=$3',[p.app_id,test,p.order_id]);
+        if(!saved) return invalid();
+        p.item_id ||= saved.sku;
+        p.item_price ||= String(saved.votes);
+      }
       const sku=kind==='get_item'?p.item:p.item_id;
       const pack=packs.find(([,clips])=>'clips_'+clips===sku);
       if(!pack) return error(20,'Unknown item');
@@ -55,11 +63,7 @@ export function createOrders(database,{appId,secret,paymentMode,testUser}) {
           if(old.state===p.status) return ack(old.receipt);
           if(p.status==='chargeable') return invalid();
           if(old.state!=='chargeable') return ack(old.receipt);
-          // Never debit earned clips or create a negative wallet.
-          const reversed=Math.min(player.paid,old.credited);
-          await db.query('UPDATE archive_players SET paid=paid-$2 WHERE id=$1',[player.id,reversed]);
-          await db.query('UPDATE archive_orders SET state=$2,reversed=$3,review_needed=$4,changed_at=now() WHERE receipt=$1',
-            [old.receipt,p.status,reversed,reversed<old.credited]);
+          await reverse(db,player,old,p.status);
           return ack(old.receipt);
         }
         if(!allowed) return invalid();

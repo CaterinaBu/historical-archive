@@ -10,7 +10,7 @@ export function createVkLaunchVerifier(appId, secret, now) {
     throw new Error('Для запуска VK укажите VK_APP_ID и VK_APP_SECRET.');
   }
 
-  return authorization => {
+  return (authorization, maxAge=maxAgeSeconds) => {
     const raw = authorization?.match(/^Bearer (\S+)$/i)?.[1];
     if (!raw) return null;
 
@@ -37,7 +37,7 @@ export function createVkLaunchVerifier(appId, secret, now) {
     if (!timingSafeEqual(Buffer.from(signature), Buffer.from(expected))) return null;
 
     const age = Math.floor(now().getTime() / 1000) - Number(timestamp);
-    if (age > maxAgeSeconds || age < -clockSkewSeconds) return null;
+    if (age > maxAge || age < -clockSkewSeconds) return null;
     return userId;
   };
 }

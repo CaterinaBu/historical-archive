@@ -452,6 +452,11 @@ function showServerDayNotice() {
 }
 function flushNotices() {
   if (quizRequestPending || modal.open || (route.page==='question' && session?.finished)) return;
+  if(isPaymentAdmin && openPaymentLink && !isPartyPage(route.page)) {
+    openPaymentLink=false;
+    void payments();
+    return;
+  }
   const showDayEntry=!isPartyPage(route.page);
   if (showDayEntry && databaseProgress && showServerDayNotice()) return;
   if (showDayEntry && !databaseProgress) firstDailyEntry();
@@ -577,6 +582,7 @@ function home() {
       </section>
     </div>
     <div class="stack">
+      ${isPaymentAdmin?button('Платежи','all-payments',{style:'btn secondary'}):''}
       <h2>Сегодня в архиве</h2>
       ${modeCard('Игра дня',todayResult()?'Готово. Открыть итог':'Одна личность. Одно дело в день','daily','', 'calendar')}
       ${modeCard('Ежедневная зарплата',(databaseProgress?serverDay.first:state.dayNumber===1)?'Со второго календарного дня':
@@ -1236,6 +1242,60 @@ function ratings() {
    </div>`}
    </div>`;
 }
+const supportLink='<a class="btn secondary" href="https://vk.me/club242008653" target="_blank" rel="noopener noreferrer">Написать в сообщество</a>';
+let isPaymentAdmin=false, openPaymentLink=location.hash==='#payments';
+let paymentSearch='', paymentCursor='', paymentRows=[], selectedPayment;
+const paymentLabel=o=>(o.test?'ТЕСТ · ':'')+'№ '+o.order_id+' · VK ID '+o.vk_user_id+' · '+o.votes+' гол. · '+amount(o.clips);
+const paymentStatus=o=>o.state==='refunded'?'Возврат подтверждён':o.state==='canceled'?'Отменён':
+  o.refund_requested_at?'Ожидает подтверждения VK':'Подтверждён игрой';
+async function adminRequest(task,done) {
+  if(!isPaymentAdmin || quizRequestPending) return;
+  quizRequestPending=true;
+  syncBanner();
+  try {done(await task());}
+  catch(error) {
+    showDialog('payments','Платежи', '<p>'+label(error.status?error.message:'Нет ответа. Проверьте статус заказа перед повторным действием.')+'</p>'+button('Обновить список','payments'));
+  } finally {quizRequestPending=false;syncBanner();}
+}
+function payments(q=paymentSearch,before='') {
+  selectedPayment=null;
+  return adminRequest(()=>quizProgress.payments(q,before),({rows,more})=>{
+    paymentSearch=q;
+    paymentCursor=before;
+    paymentRows=rows;
+    showDialog('payments','Платежи',
+      '<label>Номер заказа или VK ID игрока <input id="order-search" inputmode="numeric" maxlength="19" value="'+e(q)+'"></label>'+
+      button('Найти','search-payments')+button('Все платежи','all-payments',{style:'btn secondary'})+
+      (rows.map(o=>listItem(paymentLabel(o),new Date(o.created_at).toLocaleString('ru-RU')+' · '+paymentStatus(o)+
+        (o.review_needed?' · проверить остаток':''),'select-payment',String(o.receipt),'clip')).join('')||'<p>Заказов нет.</p>')+
+      (more?button('Далее','more-payments',{id:String(rows.at(-1).receipt)}):''));
+  });
+}
+function selectPayment(id) {
+  const o=paymentRows.find(p=>String(p.receipt)===id);
+  if(!isPaymentAdmin || !o) return;
+  selectedPayment=o;
+  const canReturn=o.state==='chargeable' && !o.refund_requested_at && paymentMode===(o.test?'test':'live');
+  showDialog('payment','Выбранный заказ',
+    '<p>'+label(paymentLabel(o))+'</p><p>'+label(paymentStatus(o))+'</p>'+
+    (o.review_needed?'<p>Списано '+o.reversed+' из '+o.clips+' скрепок. Проверьте остаток.</p>':'')+
+    (canReturn?'<p>'+label(o.test?'Тестовый возврат без изменения баланса.':
+      'Нажатие подтвердит возврат всей суммы через VK. Из купленного баланса будет списано до '+amount(o.clips)+'. Сейчас куплено и не потрачено '+amount(o.paid)+'.')+'</p>'+
+      button(o.test?'Подтвердить тестовый возврат':'Вернуть голоса · '+o.votes,'refund-payment',{style:'btn danger',id}):'')+
+    (o.state==='chargeable'?button('Проверить статус в VK','verify-payment',{style:'btn secondary',id}):'')+
+    button('К списку','payments',{style:'btn secondary'}));
+}
+function changePayment(id,action) {
+  const o=selectedPayment;
+  if(modalKey!=='payment'||String(o?.receipt)!==id) return;
+  selectedPayment=null;
+  showDialog('payment-wait','Проверяем заказ','<p>Ожидаем ответ VK…</p>');
+  return adminRequest(()=>quizProgress.changePayment(o,action),reply=>
+    showDialog('payments','Платежи','<p>'+label(reply.message)+'</p>'+button('К списку','payments')));
+}
+window.addEventListener('hashchange',()=>{
+  if(location.hash==='#payments' && isPaymentAdmin) {openPaymentLink=true;flushNotices();}
+});
 function shop() {
   return `<div class="stack">${heading('Магазин',`Баланс · ${amount(money())}`)}
    ${databaseProgress&&!paymentMode?'':listItem('Пополнить баланс','Пакеты скрепок за голоса VK','topup','','clip')}
@@ -1249,6 +1309,7 @@ function shop() {
    </section>
    <section class="stack shop-support" aria-labelledby="shop-support">
     <h2 id="shop-support">Поддержка игры</h2>
+    ${supportLink}
     ${listItem('Фонд моральной поддержки архива',`Ваш вклад: ${amount(state.donations)}`,'fund','','heart')}
    </section>
    </div>`;
@@ -1276,7 +1337,7 @@ async function buyPack(id) {
   } catch {} finally { quizRequestPending=false; }
   if(result?.status==='cancel') return;
   if(result?.status!=='success' || !/^[1-9]\d*$/.test(result.order_id)) {
-    showDialog('order','Нет подтверждения оплаты','<p>Если голоса списались, проверьте баланс перед повторной покупкой.</p>'+button('Проверить баланс','check-order'));
+    showDialog('order','Нет подтверждения оплаты','<p>Если голоса списались, проверьте баланс перед повторной покупкой.</p>'+button('Проверить баланс','check-order')+supportLink);
     return;
   }
   waitingOrder=String(result.order_id);
@@ -1291,7 +1352,7 @@ function checkOrder() {
     applyDatabaseProgress(progress,true);
     render();
     if(order?.state==='pending') {
-      showDialog('order','Ожидаем подтверждение VK','<p>Повторно оплачивать заказ не нужно. Можно закрыть окно и проверить заказ в магазине позже.</p>'+button('Проверить заказ','check-order'));
+      showDialog('order','Ожидаем подтверждение VK','<p>Повторно оплачивать заказ не нужно. Можно закрыть окно и проверить заказ в магазине позже.</p>'+ '<p>Заказ № '+e(waitingOrder)+'</p>'+button('Проверить заказ','check-order')+supportLink);
       return;
     }
     waitingOrder=null;
@@ -1390,7 +1451,7 @@ function settings() {
    </section></div>`;
 }
 function about() {
-  return `<div class="stack">${heading('Об игре')}
+  return `<div class="stack">${heading('Об игре')}${supportLink}
    <section class="surface stack">
      <p><strong>Дорогой сотрудник Архива!</strong></p>
      <p>${label('Пусть эта игра поможет вспомнить забытое и узнать новое. Особенно здорово, если после очередного вопроса захочется почитать о ком-нибудь подробнее.')}</p>
@@ -1576,6 +1637,11 @@ const actions = { double:doubleReward,
   'rating-tab':id=>nextLocal({tab:id},'rating-tab'),
   'rankings-retry':()=>{void loadRankings();},
   'vk-friends-ranking':()=>{void openVkLeaderboard();},
+  payments:()=>payments(paymentSearch,paymentCursor),
+  'all-payments':()=>payments(''), 'more-payments':id=>payments(paymentSearch,id),
+  'search-payments':()=>payments(modal.querySelector('#order-search').value.trim()),
+  'select-payment':selectPayment, 'refund-payment':id=>changePayment(id,'refund'),
+  'verify-payment':id=>changePayment(id,'verify'),
   'buy-pack':buyPack, 'check-order':checkOrder,
   'order-done':()=>{
     const back=returnPurchase;
@@ -1616,6 +1682,7 @@ export async function startArchive(key, onStorageError) {
     const progress = databaseProgress ? await quizProgress.load() : null;
     storageKey = progress?.settingsProfile ? `${key}-${progress.settingsProfile}` : key;
     paymentMode=progress?.paymentMode;
+    isPaymentAdmin=progress?.paymentAdmin===true;
     communitySupport=progress?.communitySupport;
     try { waitingOrder=localStorage.getItem(storageKey+'-order-'+paymentMode); } catch {}
     let raw;
