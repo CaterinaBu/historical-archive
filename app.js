@@ -258,6 +258,10 @@ const selectedLine = () => DATA.story.storylines.find(line => line.id === route.
 const currentQuestion = () => session.questions[session.index];
 const titleFor = (id) => ({home:'Рабочий стол',collection:'Коллекция',story:'Сюжет',ratings:'Рейтинги'}[id] || '');
 const communityUrl = 'https://vk.ru/club242008653';
+const gameVkUrl = 'https://vk.ru/app54926343';
+const dailyLinkHash = '#daily';
+let dailyLinkPending = vkLaunch && location.hash === dailyLinkHash;
+let archiveReady = false;
 let route = {page:'home',tab:'people'};
 let navigation = [];
 let session = null;
@@ -294,7 +298,15 @@ window.vkBridge?.subscribe?.(({detail})=>{
     bridgeHidden=detail.type==='VKWebAppViewHide';
     syncBanner();
   }
+  if (detail?.type === 'VKWebAppChangeFragment' && /^#?\/?daily$/.test(detail.data?.location ?? '')) {
+    queueDailyLink();
+  }
 });
+function queueDailyLink() {
+  if (!vkLaunch || storageFailed) return;
+  dailyLinkPending = true;
+  if (archiveReady) flushNotices();
+}
 let retryQuizRequest = null;
 const isPartyPage = page => page==='question'||page==='result';
 function setRoute(next, replace = false) {
@@ -332,6 +344,10 @@ function back() {
   if (route.page !== 'home') restore({page:'home'},[]);
 }
 window.addEventListener('popstate', ({state: locationState}) => {
+  if (vkLaunch && !locationState?.archive && location.hash === dailyLinkHash) {
+    history.replaceState({archive:true,route,navigation},'');
+    return;
+  }
   if (quizRequestPending) {
     history.pushState({archive:true,route,navigation},'');
     return;
@@ -456,6 +472,13 @@ function flushNotices() {
     openPaymentLink=false;
     void payments();
     return;
+  }
+  if (dailyLinkPending && route.page !== 'question' && route.page !== 'chapter') {
+    dailyLinkPending = false;
+    if (route.page !== 'daily' && !(route.page === 'result' && route.mode === 'day' && route.day === activeDay())) {
+      void daily();
+      return;
+    }
   }
   const showDayEntry=!isPartyPage(route.page);
   if (showDayEntry && databaseProgress && showServerDayNotice()) return;
@@ -592,6 +615,7 @@ function home() {
         <div class="ratio"><strong>${number(count(state.facts))}</strong> из ${number(count(DATA.facts))} фактов</div>
         ${meter(count(state.facts),count(DATA.facts),'Восстановлено фактов')}
       </div>
+      ${vkLaunch ? button('Пригласить друга','invite',{style:'btn social-action',attrs:'aria-haspopup="dialog"'}) : ''}
     </div>
   </div>`;
 }
@@ -846,12 +870,77 @@ function daily() {
   syncMoscowDay(true);
   if (!state.started) {start('day');return;}
   const open = () => {
+    dailyLinkPending = false;
     if (todayResult()) {go('result',{mode:'day',day:activeDay()});return;}
     go('daily');
     flushNotices();
   };
   if (!databaseProgress) {open();return;}
   return performQuizRequest(quizProgress.load,progress => {applyDatabaseProgress(progress);open();});
+}
+async function sendSocialMethod(method, params) {
+  const bridge = window.vkBridge;
+  try {
+    if (await bridge?.supportsAsync?.(method)) return {data:await bridge.send(method,params)};
+  } catch (error) {
+    if (error?.error_type === 'client_error' && error.error_data?.error_code === 4) return {cancelled:true};
+  }
+  return {};
+}
+function showShareOptions(link, title = 'Поделиться') {
+  showDialog('share',title,`<div class="stack compact" data-share-link="${e(link)}">
+    <div class="buttons">${button('Поделиться в VK','share-vk')}
+      ${button('Скопировать ссылку','copy-link',{style:'btn secondary'})}</div>
+    <p class="small" role="status" hidden></p>
+    <label class="field" hidden>Ссылка<input type="url" value="${e(link)}" readonly></label>
+  </div>`);
+}
+async function shareOption(action) {
+  const options = modal.querySelector('[data-share-link]');
+  if (modalKey !== 'share' || !options || options.getAttribute('aria-busy') === 'true') return;
+  options.setAttribute('aria-busy','true');
+  const link = options.dataset.shareLink;
+  const status = options.querySelector('[role="status"]');
+  const manualLink = options.querySelector('input');
+  try {
+    if (action === 'share') {
+      const reply = await sendSocialMethod('VKWebAppShare',{link});
+      if (!options.isConnected || modalKey !== 'share') return;
+      if (reply.data != null || reply.cancelled) closeDialog(false);
+      else {
+        status.hidden = false;
+        status.textContent = 'Не удалось открыть окно VK. Можно скопировать ссылку.';
+      }
+      return;
+    }
+    const reply = await sendSocialMethod('VKWebAppCopyText',{text:link});
+    let copied = reply.data?.result === true;
+    if (!options.isConnected || modalKey !== 'share') return;
+    if (!copied && navigator.clipboard?.writeText) {
+      try {await navigator.clipboard.writeText(link); copied = true;} catch {}
+    }
+    if (!options.isConnected || modalKey !== 'share') return;
+    status.hidden = false;
+    status.textContent = copied ? 'Ссылка скопирована.' : 'Скопируйте ссылку из поля ниже.';
+    manualLink.parentElement.hidden = copied;
+    if (!copied) {manualLink.focus(); manualLink.select();}
+  } finally {
+    options.removeAttribute('aria-busy');
+  }
+}
+let invitePending = false;
+async function inviteFriend() {
+  if (!vkLaunch || route.page !== 'home' || invitePending) return;
+  invitePending = true;
+  const desk = route;
+  try {
+    const reply = await sendSocialMethod('VKWebAppShowInviteBox');
+    if (reply.data == null && !reply.cancelled && route === desk && !modal.open) {
+      showShareOptions(gameVkUrl,'Пригласить друга');
+    }
+  } finally {
+    invitePending = false;
+  }
 }
 function dayIntro() {
   const person=DATA.people[dailyPerson()];
@@ -950,7 +1039,8 @@ function results() {
    ${nextDay?button('Открыть новую Игру дня','daily',{icon:'arrow'}): ''}
    <div class="buttons">${r.mode==='normal'?button('Ещё партия','start',{id:'normal'}):button('К рабочему столу','home',{style:nextDay?'btn secondary':'btn primary'})}
    ${button('Открыть коллекцию','root',{id:'collection',style:'btn secondary'})}</div>
-   ${r.mode==='normal'?button('К рабочему столу','home',{style:'btn secondary',icon:'archive'}):''}</div>`;
+   ${r.mode==='normal'?button('К рабочему столу','home',{style:'btn secondary',icon:'archive'}):''}
+   ${vkLaunch ? button('Поделиться','share-result',{style:'btn social-action',attrs:'aria-haspopup="dialog"'}) : ''}</div>`;
 }
 function hints() {
   if (!session || session.mode==='day') return;
@@ -1294,6 +1384,7 @@ function changePayment(id,action) {
     showDialog('payments','Платежи','<p>'+label(reply.message)+'</p>'+button('К списку','payments')));
 }
 window.addEventListener('hashchange',()=>{
+  if (location.hash === dailyLinkHash) queueDailyLink();
   if(location.hash==='#payments' && isPaymentAdmin) {openPaymentLink=true;flushNotices();}
 });
 function shop() {
@@ -1562,6 +1653,13 @@ app.addEventListener('submit', event=>{
 });
 const actions = { double:doubleReward,
   back, home:()=>openRoot('home'), root:openRoot, shop:()=>openRoot('shop'), dismiss:closeDialog,
+  invite:inviteFriend,
+  'share-result':()=>{
+    const result = route.page === 'result' && getResult();
+    if (vkLaunch && result) showShareOptions(gameVkUrl+(result.mode === 'day' ? dailyLinkHash : ''));
+  },
+  'share-vk':()=>shareOption('share'),
+  'copy-link':()=>shareOption('copy'),
   'confirm-audio':()=>{
     if (modalKey!=='first-audio') return;
     state.music=modal.querySelector('[name="music"]').checked;
@@ -1727,6 +1825,7 @@ export async function startArchive(key, onStorageError) {
     return false;
   }
 
+  archiveReady = true;
   render();
   promptForAudio();
   syncMoscowDay();

@@ -115,6 +115,9 @@ main:focus{outline:none}
 .gold:hover{background:#f1d39b}
 .secondary{background:var(--surface);border-color:#bdb29c;color:var(--ink)}
 .secondary:hover{background:#f6efdd}
+.social-action{justify-self:start;color:var(--green)}
+.social-action:hover{background:var(--soft)}
+[data-share-link] [hidden]{display:none}
 .danger{background:var(--red);color:#fff}
 .danger:hover{background:#6e3127}
 .btn:disabled{background:#eae5db;border-color:#d7cdbb;color:#5b5e55}
