@@ -260,6 +260,12 @@ const titleFor = (id) => ({home:'Рабочий стол',collection:'Колле
 const communityUrl = 'https://vk.ru/club242008653';
 const gameVkUrl = 'https://vk.ru/app54926343';
 const dailyLinkHash = '#daily';
+const favoriteMethod = 'VKWebAppAddToFavorites';
+const vkLaunchParams = new URLSearchParams(location.search);
+const favoriteLaunch = vkLaunchParams.get('vk_ts');
+let favoriteAdded = vkLaunchParams.get('vk_is_favorite') === '1';
+let favoriteSupported = false;
+let favoritePending = false;
 let dailyLinkPending = vkLaunch && location.hash === dailyLinkHash;
 let archiveReady = false;
 let route = {page:'home',tab:'people'};
@@ -615,7 +621,11 @@ function home() {
         <div class="ratio"><strong>${number(count(state.facts))}</strong> из ${number(count(DATA.facts))} фактов</div>
         ${meter(count(state.facts),count(DATA.facts),'Восстановлено фактов')}
       </div>
-      ${vkLaunch ? button('Пригласить друга','invite',{style:'btn social-action',attrs:'aria-haspopup="dialog"'}) : ''}
+      ${vkLaunch ? `<div class="desk-social">
+        ${button('Пригласить друга','invite',{style:'btn social-action',attrs:'aria-haspopup="dialog"'})}
+        ${button('Добавить в избранное','favorite',{style:'btn social-action',
+          attrs:`aria-haspopup="dialog" aria-disabled="${favoritePending}"`+(favoriteSupported && !favoriteAdded ? '' : ' hidden')})}
+      </div>` : ''}
     </div>
   </div>`;
 }
@@ -940,6 +950,44 @@ async function inviteFriend() {
     }
   } finally {
     invitePending = false;
+  }
+}
+function updateFavoriteButton() {
+  const control = app.querySelector('[data-action="favorite"]');
+  if (!control) return;
+  const focused = document.activeElement === control;
+  control.hidden = !favoriteSupported || favoriteAdded;
+  control.setAttribute('aria-disabled',String(favoritePending));
+  if (focused && control.hidden) app.querySelector('[data-action="invite"]')?.focus({preventScroll:true});
+}
+const favoriteSessionKey = () => storageKey+'-favorite-launch';
+async function prepareFavoriteButton() {
+  if (!vkLaunch || favoriteAdded) return;
+  try {
+    favoriteAdded = Boolean(favoriteLaunch && sessionStorage.getItem(favoriteSessionKey()) === favoriteLaunch);
+  } catch {}
+  if (favoriteAdded) return;
+  try {favoriteSupported = await window.vkBridge?.supportsAsync?.(favoriteMethod) === true;} catch {}
+  updateFavoriteButton();
+}
+async function addFavorite() {
+  if (route.page !== 'home' || !favoriteSupported || favoriteAdded || favoritePending) return;
+  favoritePending = true;
+  updateFavoriteButton();
+  try {
+    const {data,cancelled} = await sendSocialMethod(favoriteMethod);
+    if (data?.result === true) {
+      favoriteAdded = true;
+      try {
+        if (favoriteLaunch) sessionStorage.setItem(favoriteSessionKey(),favoriteLaunch);
+      } catch {}
+      announces('Игра добавлена в избранное.');
+    } else if (!cancelled && route.page === 'home') {
+      announces('Не удалось добавить игру в избранное. Попробуйте ещё раз.');
+    }
+  } finally {
+    favoritePending = false;
+    updateFavoriteButton();
   }
 }
 function dayIntro() {
@@ -1653,7 +1701,7 @@ app.addEventListener('submit', event=>{
 });
 const actions = { double:doubleReward,
   back, home:()=>openRoot('home'), root:openRoot, shop:()=>openRoot('shop'), dismiss:closeDialog,
-  invite:inviteFriend,
+  invite:inviteFriend, favorite:addFavorite,
   'share-result':()=>{
     const result = route.page === 'result' && getResult();
     if (vkLaunch && result) showShareOptions(gameVkUrl+(result.mode === 'day' ? dailyLinkHash : ''));
@@ -1827,6 +1875,7 @@ export async function startArchive(key, onStorageError) {
 
   archiveReady = true;
   render();
+  void prepareFavoriteButton();
   promptForAudio();
   syncMoscowDay();
   flushNotices();

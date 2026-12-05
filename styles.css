@@ -117,6 +117,9 @@ main:focus{outline:none}
 .secondary:hover{background:#f6efdd}
 .social-action{justify-self:start;color:var(--green)}
 .social-action:hover{background:var(--soft)}
+.social-action[hidden]{display:none}
+.social-action[aria-disabled=true]{opacity:.65;cursor:default}
+.desk-social{display:flex;flex-wrap:wrap;gap:4px 8px}
 [data-share-link] [hidden]{display:none}
 .danger{background:var(--red);color:#fff}
 .danger:hover{background:#6e3127}
