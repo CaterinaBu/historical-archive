@@ -4,6 +4,7 @@ import { createArchiveAudio } from './audio.js';
 import { displayField } from './daily.js';
 import { createDailyQuiz, createQuizBank, sample } from './questions.js';
 import { quizProgress } from './progress-api.js';
+import { describeResult, makeStoryImage } from './publication.js';
 import { audioDefaults, balanceFinds, collectionFinds, localFindIds } from './content/profile-rules.js';
 import { packs, hintInfo, researchProducts } from './content/shop-rules.js';
 
@@ -888,22 +889,81 @@ function daily() {
   if (!databaseProgress) {open();return;}
   return performQuizRequest(quizProgress.load,progress => {applyDatabaseProgress(progress);open();});
 }
+const vkCancelled = error => error?.error_type === 'client_error' && error.error_data?.error_code === 4;
 async function sendSocialMethod(method, params) {
   const bridge = window.vkBridge;
   try {
     if (await bridge?.supportsAsync?.(method)) return {data:await bridge.send(method,params)};
   } catch (error) {
-    if (error?.error_type === 'client_error' && error.error_data?.error_code === 4) return {cancelled:true};
+    if (vkCancelled(error)) return {cancelled:true};
   }
   return {};
 }
-function showShareOptions(link, title = 'Поделиться') {
+const publicationMethods = {post:'VKWebAppShowWallPostBox',story:'VKWebAppShowStoryBox'};
+function showShareOptions(link, title = 'Поделиться', includeResult = false) {
   showDialog('share',title,`<div class="stack compact" data-share-link="${e(link)}">
     <div class="buttons">${button('Поделиться в VK','share-vk')}
       ${button('Скопировать ссылку','copy-link',{style:'btn secondary'})}</div>
+    ${includeResult ? `<div class="buttons" data-publications hidden>
+      ${button('Создать пост','publish-result',{id:'post',style:'btn secondary',attrs:'hidden'})}
+      ${button('Добавить в историю','publish-result',{id:'story',style:'btn secondary',attrs:'hidden'})}
+    </div>` : ''}
     <p class="small" role="status" hidden></p>
     <label class="field" hidden>Ссылка<input type="url" value="${e(link)}" readonly></label>
   </div>`);
+  if (includeResult) {
+    const publications = modal.querySelector('[data-publications]');
+    for (const control of publications.querySelectorAll('[data-action="publish-result"]')) {
+      const support = window.vkBridge?.supportsAsync?.(publicationMethods[control.dataset.id]);
+      void support?.then(supported => {
+        if (supported && publications.isConnected) {
+          control.hidden = false;
+          publications.hidden = false;
+        }
+      }).catch(() => {});
+    }
+  }
+}
+async function publishResult(format) {
+  const method = Object.hasOwn(publicationMethods,format) && publicationMethods[format];
+  const options = modal.querySelector('[data-share-link]');
+  if (!method || !options || modalKey !== 'share' || options.getAttribute('aria-busy') === 'true' ||
+      route.page !== 'result' || options.querySelector(`[data-id="${format}"]`)?.hidden !== false) return;
+  const result = getResult();
+  if (!result) return;
+  const originalRoute = route;
+  const link = options.dataset.shareLink;
+  const content = describeResult(result);
+  const failure = format === 'story' ? 'Не удалось открыть редактор историй VK.' : 'Не удалось открыть редактор постов VK.';
+  let editorRequested = false;
+  options.setAttribute('aria-busy','true');
+  try {
+    const params = format === 'post' ? {message:content.message,attachments:link} : {
+      background_type:'image',
+      blob:await makeStoryImage(content,DATA.images['workdesk-hero']),
+      attachment:{type:'url',text:'open',url:link},
+    };
+    if (!options.isConnected || modalKey !== 'share' || route !== originalRoute) return;
+    // A web client may not report cancellation, so the game leaves its own dialog first.
+    closeDialog(false);
+    editorRequested = true;
+    await window.vkBridge.send(method,params);
+  } catch (error) {
+    if (vkCancelled(error) || route !== originalRoute) return;
+    let current = options;
+    if (editorRequested) {
+      if (modal.open) return;
+      showShareOptions(link,'Поделиться',true);
+      current = modal.querySelector('[data-share-link]');
+    } else if (!options.isConnected || modalKey !== 'share') {
+      return;
+    }
+    const status = current.querySelector('[role="status"]');
+    status.hidden = false;
+    status.textContent = failure;
+  } finally {
+    options.removeAttribute('aria-busy');
+  }
 }
 async function shareOption(action) {
   const options = modal.querySelector('[data-share-link]');
@@ -1704,10 +1764,11 @@ const actions = { double:doubleReward,
   invite:inviteFriend, favorite:addFavorite,
   'share-result':()=>{
     const result = route.page === 'result' && getResult();
-    if (vkLaunch && result) showShareOptions(gameVkUrl+(result.mode === 'day' ? dailyLinkHash : ''));
+    if (vkLaunch && result) showShareOptions(gameVkUrl+(result.mode === 'day' ? dailyLinkHash : ''),'Поделиться',true);
   },
   'share-vk':()=>shareOption('share'),
   'copy-link':()=>shareOption('copy'),
+  'publish-result':publishResult,
   'confirm-audio':()=>{
     if (modalKey!=='first-audio') return;
     state.music=modal.querySelector('[name="music"]').checked;

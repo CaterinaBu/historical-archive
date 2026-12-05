@@ -24,7 +24,7 @@ const shopRoute = new RegExp(`^/api/shop/(${uuid})$`);
 const roundIdPattern = new RegExp(`^${uuid}$`);
 const root = new URL('../', import.meta.url);
 const browserFiles = new Set([
-  'index.html', 'app.js', 'ads.js', 'bootstrap.js', 'audio.js', 'daily.js', 'questions.js', 'progress-api.js', 'styles.css',
+  'index.html', 'app.js', 'ads.js', 'bootstrap.js', 'audio.js', 'daily.js', 'questions.js', 'progress-api.js', 'publication.js', 'styles.css',
   'content/load.js', 'content/finds.js', 'content/profile-rules.js', 'content/shop-rules.js', ...archiveContentPaths,
 ]);
 const contentTypes = {
