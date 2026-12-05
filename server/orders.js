@@ -31,6 +31,8 @@ export function createOrders(database,{appId,secret,paymentMode,testUser}) {
       const hash=createHash('md5');
       for(const [key,value] of fields) hash.update(key+'='+value);
       if (!timingSafeEqual(hash.update(secret).digest(),Buffer.from(p.sig,'hex'))) return error(10,'Invalid signature');
+      // Normalize only after signature verification. Keep the existing DB spelling.
+      if (p.status==='cancelled') p.status='canceled';
       const test=p.notification_type?.endsWith('_test');
       const kind=p.notification_type?.replace(/_test$/,'');
       if (p.app_id!==String(appId)||!positive(p.user_id)||p.receiver_id!==p.user_id||
@@ -40,7 +42,7 @@ export function createOrders(database,{appId,secret,paymentMode,testUser}) {
       const pack=packs.find(([,clips])=>'clips_'+clips===sku);
       if(!pack) return error(20,'Unknown item');
       const [title,clips,price]=pack;
-      if(kind==='get_item') return allowed?{response:{title,price,item_id:sku}}:invalid();
+      if(kind==='get_item') return allowed?{response:{title,price,item_id:sku,discount:0,expiration:3600}}:invalid();
       if(p.item_price!==String(price)||!['chargeable','refunded','canceled'].includes(p.status)) return invalid();
       return database.transaction(async db=>{
         const {rows:[player]}=await db.query('SELECT id,paid FROM archive_players WHERE vk_app_id=$1 AND vk_user_id=$2 FOR UPDATE',[p.app_id,p.user_id]);

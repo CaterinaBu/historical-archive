@@ -23,7 +23,11 @@ test('Signed VK orders: catalog, duplicate, refund, cancellation and sandbox iso
   try {
     await db.query("INSERT INTO archive_players(id,vk_app_id,vk_user_id,earned) VALUES($1,'123','456',60)",[id]);
     for(const [clips,price] of [[100,1],[1000,8],[3500,25],[15000,75]]) {
-      assert.equal((await send({notification_type:'get_item',item:'clips_'+clips})).response.price,price);
+      const {response}=await send({notification_type:'get_item',item:'clips_'+clips});
+      assert.equal(response.price,price);
+      assert.equal(response.item_id,'clips_'+clips);
+      assert.equal(response.discount,0);
+      assert.equal(response.expiration,3600);
     }
     assert.ok((await send({},live,true)).error);
     assert.ok((await send({},createOrders(db,config))).error);
@@ -41,7 +45,11 @@ test('Signed VK orders: catalog, duplicate, refund, cancellation and sandbox iso
     assert.deepEqual(await balance(),{earned:60,paid:0});
     assert.equal((await db.query('SELECT review_needed FROM archive_orders WHERE NOT test')).rows[0].review_needed,true);
     assert.ok((await send()).error);
-    assert.ok((await send({order_id:18,status:'canceled'})).response);
+    const canceled=await send({order_id:18,status:'cancelled'});
+    assert.ok(canceled.response);
+    assert.deepEqual(await send({order_id:18,status:'canceled'}),canceled);
+    assert.deepEqual(await send({order_id:18,status:'cancelled'}),canceled);
+    assert.deepEqual(await balance(),{earned:60,paid:0});
     assert.ok((await send({order_id:18})).error);
     assert.equal((await live.status(id,'17')).state,'refunded');
   } finally {await db.close();}
