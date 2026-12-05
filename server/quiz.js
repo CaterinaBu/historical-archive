@@ -48,7 +48,8 @@ async function completedDaily(connection, playerId, date) {
 
 async function progress(connection, playerId, date, daily) {
   const { rows: [row] } = await connection.query(`
-    SELECT player.ad_rounds AS "adRounds", player.facts, player.discovered, player.earned, player.paid, player.inventory, player.donations, player.reputation, player.finds,
+    SELECT EXISTS(SELECT 1 FROM archive_quiz_rounds WHERE player_id=player.id
+             AND status='finished' OFFSET 1 LIMIT 1) AS "bannerEligible", player.ad_rounds AS "adRounds", player.facts, player.discovered, player.earned, player.paid, player.inventory, player.donations, player.reputation, player.finds,
            player.audio_settings AS "audioSettings",
            player.last_normal_result AS "lastNormalResult",
            COALESCE(today.score, 0) AS daily, yesterday.score AS yesterday,

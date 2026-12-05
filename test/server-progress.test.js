@@ -263,6 +263,7 @@ test('daily game survives Moscow midnight and credits each account and day once'
     assert.equal(result.result.bonus,50);
     assert.equal(result.progress.daily,1);
     assert.equal(result.progress.earned,60);
+    assert.equal(result.progress.bannerEligible,false);
     const lastIndex = firstRound.questions.length - 1;
     const lastChoice = (firstRound.questions[lastIndex].right + 1) % 4;
     const receipt = await answer('1001',first.id,lastIndex,lastChoice);
@@ -285,6 +286,7 @@ test('daily game survives Moscow midnight and credits each account and day once'
     assert.equal(newTask.progress.dailyResult,null);
     const allWrong = await finish('1001',newTask.id,0);
     assert.equal(allWrong.progress.earned,140);
+    assert.equal(allWrong.progress.bannerEligible,true);
     assert.deepEqual((await request('1001','progress','GET',undefined,'mobile')).dailyResult,allWrong.result);
     await request('1002','day-notice','POST',{kind:'yesterday',day:first.day});
     assert.equal((await request('1002','progress')).yesterdayResult,null);
@@ -300,6 +302,7 @@ test('daily game survives Moscow midnight and credits each account and day once'
     for (const receipt of bonus) {
       assert.equal(receipt.progress.earned,190);
       assert.equal(receipt.progress.adRounds,0);
+      assert.equal(receipt.progress.bannerEligible,true);
       assert.equal(receipt.progress.dailyResult.adBonus,50);
     }
     date = new Date('2026-12-05T21:01:00Z');

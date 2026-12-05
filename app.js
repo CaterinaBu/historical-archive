@@ -1,4 +1,4 @@
-import { available, displayAd } from './ads.js';
+import { bannerPosition, deskBanner, available, displayAd } from './ads.js';
 import { loadArchiveContent } from './content/load.js';
 import { createArchiveAudio } from './audio.js';
 import { displayField } from './daily.js';
@@ -234,6 +234,7 @@ async function refreshAccount() {
 function applyDatabaseProgress(progress, notifyFinds = false) {
   progressRevision++;
   state.adRounds=progress.adRounds;
+  bannerEligible=progress.bannerEligible===true;
   const { facts, discovered, earned, paid, inventory, donations, reputation, daily, yesterday, lastNormalResult, calendarDay } = progress;
   Object.assign(state, { facts, discovered, earned, paid, donations, reputation, daily, lastNormalResult, calendarDay,
     inventory:Object.assign({exclude:0,retry:0,expert:0},inventory),
@@ -266,6 +267,34 @@ let modalPrevious = null;
 let scrollForPop = 0;
 let redirectAfterTutorial = null;
 let quizRequestPending = false;
+let bannerEligible=false, bannerTarget=null, bridgeHidden=false, bannerDelay;
+const updateBanner=deskBanner(window.vkBridge,side=>{
+  if(side) app.dataset.banner=side;
+  else delete app.dataset.banner;
+});
+function syncBanner() {
+  const side=bannerPosition({
+    home:route.page==='home' && state?.started && !!app.querySelector('.dashboard'),
+    eligible:vkLaunch && databaseProgress && bannerEligible,
+    blocked:modal.open || quizRequestPending || document.hidden || bridgeHidden || storageFailed,
+    desktop:document.body.dataset.vkLayout==='desktop',
+    width:innerWidth,height:innerHeight,active:!!bannerTarget
+  });
+  if (side===bannerTarget) return;
+  bannerTarget=side;
+  clearTimeout(bannerDelay);
+  if (!side) updateBanner(null);
+  else bannerDelay=setTimeout(()=>updateBanner(side),400);
+}
+new MutationObserver(syncBanner).observe(modal,{attributes:true,attributeFilter:['open']});
+window.addEventListener('resize',syncBanner);
+document.addEventListener('visibilitychange',syncBanner);
+window.vkBridge?.subscribe?.(({detail})=>{
+  if (['VKWebAppViewHide','VKWebAppViewRestore'].includes(detail?.type)) {
+    bridgeHidden=detail.type==='VKWebAppViewHide';
+    syncBanner();
+  }
+});
 let retryQuizRequest = null;
 const isPartyPage = page => page==='question'||page==='result';
 function setRoute(next, replace = false) {
@@ -638,6 +667,7 @@ async function performQuizRequest(request, apply) {
   if (quizRequestPending) return;
   retryQuizRequest = null;
   quizRequestPending = true;
+  syncBanner();
   app.setAttribute('aria-busy','true');
   let result;
   try {
@@ -651,6 +681,7 @@ async function performQuizRequest(request, apply) {
   } finally {
     quizRequestPending = false;
     app.removeAttribute('aria-busy');
+    syncBanner();
   }
   apply(result);
 }
@@ -1410,6 +1441,7 @@ function render(focus = false, scroll = null) {
   const reading=['intro','intro-replay','chapter'].includes(page);
   app.innerHTML=`${top}<main id="main" tabindex="-1" class="frame"><div class="layout${wide?'':' narrow'}${reading?' reading-layout':''}">
      ${showBack?button('Назад','back',{style:'back',icon:'left'}):''}${(pages[page]||home)()}</div></main>${nav}`;
+  syncBanner();
   if (focus) {
     announces('');
     app.querySelector('#main').focus({preventScroll:true});

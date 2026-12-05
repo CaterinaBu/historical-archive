@@ -309,3 +309,9 @@ dialog::backdrop{background:#202a23a8}
   .top-nav{margin-left:0}
   .top-nav .nav-button{font-size:.78rem;gap:4px;padding-inline:5px}
 }
+
+/* VK already removes the ad height from the viewport. Clip scrolling
+   controls at the clearance boundary instead of padding the scroll content. */
+body[data-platform=vk] #app[data-banner]{height:calc(100vh - 100px);height:calc(100dvh - 100px)}
+#app[data-banner=top]{position:relative;top:100px}
+#app[data-banner=bottom] .nav-wrap{bottom:100px}

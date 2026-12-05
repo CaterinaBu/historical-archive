@@ -24,3 +24,24 @@ test('VK ads require support and an explicit positive result',async()=>{
     assert.equal(await available(undefined,format),false);
   }
 });
+
+import {bannerPosition,deskBanner} from '../ads.js';
+test('Banner placement and late VK response after leaving the desk',async()=>{
+  const phone={width:360,height:640,home:true,eligible:true};
+  assert.equal(bannerPosition(phone),'top');
+  assert.equal(bannerPosition({...phone,desktop:true}),'bottom');
+  for(const change of [{home:false},{eligible:false},{blocked:true},{height:400}])
+    assert.equal(bannerPosition({...phone,...change}),null);
+  let finish,painted=null,hides=0;
+  const sync=deskBanner({supportsAsync:async()=>true,send:name=>{
+    if(name==='VKWebAppHideBannerAd') return ++hides;
+    return new Promise(resolve=>{finish=resolve;});
+  }},value=>{painted=value;});
+  const pending=sync('top');
+  await new Promise(setImmediate);
+  sync(null);
+  finish({result:true,banner_location:'top',banner_height:50,layout_type:'resize'});
+  await pending;
+  assert.equal(painted,null);
+  assert.equal(hides,1);
+});
