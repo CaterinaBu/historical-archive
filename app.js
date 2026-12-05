@@ -86,6 +86,8 @@ const initialState = (today = moscowDay()) => ({
 let storageKey;
 let handleStorageError;
 let legalDocuments;
+let deletionEnabled = false;
+let accountDeleted = false;
 let storageFailed = false;
 let state;
 let accountChanges = { finds:{}, audio:{}, initialAudio:null };
@@ -136,6 +138,7 @@ function failStorage(error) {
 }
 
 function save(sync = true) {
+  if (accountDeleted) return;
   try {
     const local = databaseProgress
       ? Object.fromEntries(Object.entries(state).filter(([field]) => !databaseFields.has(field)))
@@ -174,7 +177,7 @@ function applyAccountAudio(audio) {
 }
 
 async function syncAccount() {
-  if (accountWriting || accountRetry) return;
+  if (accountDeleted || accountWriting || accountRetry) return;
   const finds = Object.keys(accountChanges.finds);
   const audio = {...accountChanges.audio};
   const {initialAudio} = accountChanges;
@@ -352,6 +355,7 @@ function back() {
   if (route.page !== 'home') restore({page:'home'},[]);
 }
 window.addEventListener('popstate', ({state: locationState}) => {
+  if (accountDeleted) return;
   if (vkLaunch && !locationState?.archive && location.hash === dailyLinkHash) {
     history.replaceState({archive:true,route,navigation},'');
     return;
@@ -1650,6 +1654,51 @@ function settings() {
     <label class="setting volume"><span>Громкость эффектов</span><input type="range" min="0" max="100" value="${state.effectsVolume}" data-volume="effectsVolume"></label>
    </section></div>`;
 }
+function confirmAccountDeletion() {
+  if (!deletionEnabled) return;
+  showDialog('delete-player','Удалить игровые данные?',`
+    <p>${label('Прогресс, коллекция, скрепки и результаты в рейтингах Архива будут удалены. Восстановить их не получится.')}</p>
+    <p class="small subtle">${label('Записи об оплате сохранятся для сверки заказов. Данные в самом VK, включая переписку с сообществом и таблицу друзей, обрабатываются отдельно.')}</p>
+    <div class="buttons">${button('Отмена','dismiss',{style:'btn secondary'})}
+      ${button('Удалить данные','delete-player',{style:'btn danger'})}</div>`);
+}
+
+async function deleteAccount() {
+  if (!deletionEnabled || modalKey !== 'delete-player' || quizRequestPending) return;
+  quizRequestPending = true;
+  showDialog('delete-pending','Удаляем игровые данные','<p role="status">Подождите немного.</p>');
+  try {
+    await quizProgress.deletePlayer();
+  } catch (error) {
+    showDialog('delete-error','Удаление не подтверждено',`<p>${label(error.status ? error.message : 'Проверьте соединение и повторите действие.')}</p>
+      <div class="buttons">${button('Закрыть','dismiss',{style:'btn secondary'})}
+        ${button('Повторить','confirm-delete-player')}</div>`);
+    return;
+  } finally {
+    quizRequestPending = false;
+  }
+
+  accountDeleted = true;
+  storageFailed = true;
+  clearTimeout(accountRetry);
+  sound.update({...state,music:false,effects:false});
+  for (const name of ['localStorage','sessionStorage']) {
+    try {
+      const storage = window[name];
+      for (const key of Object.keys(storage)) {
+        if (key === storageKey || key.startsWith(storageKey+'-')) storage.removeItem(key);
+      }
+    } catch {}
+  }
+  closeDialog(false);
+  app.innerHTML = `<main id="main" class="frame legal-entry" tabindex="-1"><section class="surface stack">
+    <h1>Игровые данные удалены</h1>
+    <p>Если решите вернуться в Архив, начнёте с пролога.</p>
+    <button type="button" class="btn secondary">Начать заново</button></section></main>`;
+  app.querySelector('button').addEventListener('click',()=>location.reload());
+  app.querySelector('main').focus();
+}
+
 function about() {
   return `<div class="stack">${heading('Об игре')}${supportLink}
    ${legalDocuments ? `<section class="surface stack compact"><h2>Документы</h2>
@@ -1672,7 +1721,8 @@ function about() {
    </div>
    <form class="surface stack compact" id="password"><label class="field">Служебный доступ<input type="text" name="secret" maxlength="32" autocomplete="off" required></label>
    <button class="btn secondary" type="submit">Проверить пароль</button><p id="password-status" class="small" role="status"></p></form>
-   ${button('Не нажимать','secret-button',{style:'btn danger secret-button'})}</div>`;
+   ${button('Не нажимать','secret-button',{style:'btn danger secret-button'})}
+   ${deletionEnabled ? button('Удалить игровые данные','confirm-delete-player',{style:'btn text-button',attrs:'aria-haspopup="dialog"'}) : ''}</div>`;
 }
 function render(focus = false, scroll = null) {
   const page=route.page;
@@ -1774,6 +1824,7 @@ const actions = { double:doubleReward,
   'share-vk':()=>shareOption('share'),
   'copy-link':()=>shareOption('copy'),
   'publish-result':publishResult,
+  'confirm-delete-player':confirmAccountDeletion, 'delete-player':deleteAccount,
   'confirm-audio':()=>{
     if (modalKey!=='first-audio') return;
     state.music=modal.querySelector('[name="music"]').checked;
@@ -1894,6 +1945,7 @@ export async function startArchive(key, onStorageError, initialProgress) {
     const progress = databaseProgress ? initialProgress ?? await quizProgress.load() : null;
     storageKey = progress?.settingsProfile ? `${key}-${progress.settingsProfile}` : key;
     legalDocuments = progress?.legalDocuments;
+    deletionEnabled = progress?.deletionEnabled === true;
     paymentMode=progress?.paymentMode;
     isPaymentAdmin=progress?.paymentAdmin===true;
     communitySupport=progress?.communitySupport;

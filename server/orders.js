@@ -50,26 +50,29 @@ export function createOrders(database,{appId,secret,paymentMode,testUser}) {
       const pack=packs.find(([,clips])=>'clips_'+clips===sku);
       if(!pack) return error(20,'Unknown item');
       const [title,clips,price]=pack;
-      if(kind==='get_item') return allowed?{response:{title,price,item_id:sku,discount:0,expiration:3600}}:invalid();
+      if(kind==='get_item') {
+        if(!allowed) return invalid();
+        const {rows} = await database.query('SELECT 1 FROM archive_players WHERE vk_app_id=$1 AND vk_user_id=$2',[p.app_id,p.user_id]);
+        return rows.length ? {response:{title,price,item_id:sku,discount:0,expiration:3600}} : invalid();
+      }
       if(p.item_price!==String(price)||!['chargeable','refunded','canceled'].includes(p.status)) return invalid();
       return database.transaction(async db=>{
         const {rows:[player]}=await db.query('SELECT id,paid FROM archive_players WHERE vk_app_id=$1 AND vk_user_id=$2 FOR UPDATE',[p.app_id,p.user_id]);
-        if(!player) return invalid();
         const key=[p.app_id,test,p.order_id];
-        const {rows:[old]}=await db.query('SELECT * FROM archive_orders WHERE app=$1 AND test=$2 AND order_id=$3',key);
+        const {rows:[old]}=await db.query('SELECT * FROM archive_orders WHERE app=$1 AND test=$2 AND order_id=$3 FOR UPDATE',key);
         const ack=receipt=>({response:{order_id:Number(p.order_id),app_order_id:receipt}});
         if(old) {
-          if(old.player!==player.id||old.sku!==sku||old.votes!==price) return invalid();
+          if(old.vk_user_id!==p.user_id||old.sku!==sku||old.votes!==price) return invalid();
           if(old.state===p.status) return ack(old.receipt);
           if(p.status==='chargeable') return invalid();
           if(old.state!=='chargeable') return ack(old.receipt);
           await reverse(db,player,old,p.status);
           return ack(old.receipt);
         }
-        if(!allowed) return invalid();
+        if(!allowed || !player) return invalid();
         const credit=!test && p.status==='chargeable'?clips:0;
-        const {rows:[row]}=await db.query(`INSERT INTO archive_orders(app,test,order_id,player,sku,votes,clips,state,credited)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING receipt`,[...key,player.id,sku,price,clips,p.status,credit]);
+        const {rows:[row]}=await db.query(`INSERT INTO archive_orders(app,test,order_id,player,sku,votes,clips,state,credited,vk_user_id)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING receipt`,[...key,player.id,sku,price,clips,p.status,credit,p.user_id]);
         if(credit) await db.query('UPDATE archive_players SET paid=paid+$2 WHERE id=$1',[player.id,credit]);
         return ack(row.receipt);
       });

@@ -1,11 +1,13 @@
 const vkLaunch = document.body.dataset.platform === 'vk';
 const vkParams = vkLaunch ? window.location.search.slice(1) : '';
+let vkProfile;
 
 async function request(path, method = 'GET', body, keepalive = false, ticket) {
   const headers = ticket ? {'X-Ad-Ticket':ticket} : {};
   const options = { method, headers, keepalive, signal: AbortSignal.timeout(path.startsWith('admin/')?20000:10000) };
   if (vkLaunch) {
     if (vkParams) headers.Authorization = `Bearer ${vkParams}`;
+    if (vkProfile) headers['X-Archive-Profile'] = vkProfile;
     options.credentials = 'omit';
   }
   if (body !== undefined) {
@@ -19,7 +21,12 @@ async function request(path, method = 'GET', body, keepalive = false, ticket) {
 }
 
 export const quizProgress = {
-  load: () => request('progress'),
+  async load() {
+    const progress = await request('progress');
+    vkProfile = progress.settingsProfile;
+    return progress;
+  },
+  deletePlayer: () => request('player','DELETE'),
   acceptLegal: versions => request('legal/accept','POST',versions),
   saveProfile: profile => request('profile', 'PATCH', profile, true),
   vkLeaderboard: () => request('rankings/vk-friends', 'POST'),

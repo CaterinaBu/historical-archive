@@ -20,6 +20,7 @@ export async function publishVkScore(serviceKey, userId, score) {
 
 export function createVkLeaderboard(database, publishScore) {
   const pending = new Map();
+  const deleting = new Set();
 
   async function publish(playerId) {
     const { rows: [player] } = await database.query(`SELECT vk_user_id,
@@ -40,12 +41,23 @@ export function createVkLeaderboard(database, publishScore) {
 
   return {
     sync(playerId) {
+      if (deleting.has(playerId)) return Promise.reject(unavailable());
       // A queued attempt reads the latest committed reputation once the previous write finishes.
       const previous = pending.get(playerId);
       const task = (previous ?? Promise.resolve()).catch(() => {}).then(() => publish(playerId))
         .finally(() => { if (pending.get(playerId) === task) pending.delete(playerId); });
       pending.set(playerId, task);
       return task;
+    },
+    async beforeDeletion(playerId, erase) {
+      if (deleting.has(playerId)) throw new RequestError(409,'Удаление уже выполняется.');
+      deleting.add(playerId);
+      try {
+        await pending.get(playerId)?.catch(() => {});
+        return await erase();
+      } finally {
+        deleting.delete(playerId);
+      }
     },
   };
 }

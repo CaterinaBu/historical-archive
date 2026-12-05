@@ -12,6 +12,7 @@ import { hintInfo, researchProducts } from '../content/shop-rules.js';
 import { openDatabase } from './database.js';
 import { createOrders } from './orders.js';
 import { createLegalAcceptance } from './legal.js';
+import { openDeletionJournal } from './account-deletion.js';
 import { createQuiz } from './quiz.js';
 import { RequestError } from './request-error.js';
 import { createVkLaunchVerifier } from './vk-launch.js';
@@ -115,19 +116,30 @@ async function handleApi(request, response, url, quiz, vk) {
       if(!vk.verify(request.headers.authorization,900)) throw new RequestError(401,'Откройте игру заново для доступа к платежам.');
       return json(response,200,await vk.admin.handle(userId,request.method,url));
     }
+    const profile = request.headers['x-archive-profile'];
+    if (request.method === 'DELETE' && path === '/api/player' && vk.deletion) {
+      if (!vk.verify(request.headers.authorization,900)) throw new RequestError(401,'Откройте игру заново для удаления данных.');
+      const erase = () => vk.deletion.deletePlayer(vk.appId,userId,profile);
+      await (vk.leaderboard ? vk.leaderboard.beforeDeletion(profile,erase) : erase());
+      return json(response,200,{deleted:true});
+    }
     const legal = vk.legal;
     if (request.method === 'POST' && path === '/api/legal/accept' && legal) {
       const accepted = await legal.accept(connection => quiz.vkPlayer(vk.appId,userId,true,connection),await readJson(request));
       if (!accepted) return json(response,409,{error:'Документы обновились. Ознакомьтесь с новыми версиями.',legalDocuments:legal.documents});
       return json(response,200,{accepted:true});
     }
-    player = await quiz.vkPlayer(vk.appId, userId, loadProgress && !legal);
+    if (vk.deletion && !loadProgress && !profile) throw new RequestError(409,'Откройте игру заново.');
+    player = await quiz.vkPlayer(vk.appId, userId, loadProgress && !legal && !profile);
+    if (profile && profile !== player) {
+      throw new RequestError(410,'Этот игровой профиль больше недоступен. Откройте игру заново.');
+    }
     if (legal && !await legal.accepted(player)) {
       return json(response,428,{error:'Откройте игру заново и ознакомьтесь с актуальными документами.',legalDocuments:legal.documents});
     }
     if (loadProgress) return json(response, 200, {
       ...await quiz.progress(player), communitySupport:vk.communitySupport, paymentAdmin:vk.admin.allowed(userId),
-      paymentMode:vk.orders.mode(userId), settingsProfile:player, legalDocuments:legal?.documents,
+      paymentMode:vk.orders.mode(userId), settingsProfile:player, legalDocuments:legal?.documents, deletionEnabled:Boolean(vk.deletion),
     });
   } else {
     player = request.headers.cookie?.match(playerCookie)?.[1];
@@ -210,6 +222,7 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
   const vk = appId || secret ? {
     appId,
     legal: createLegalAcceptance(database,vkConfig.legalDocuments),
+    deletion: await openDeletionJournal(database,vkConfig.deletionJournal),
     admin:paymentAdmin(database,vkConfig), orders:createOrders(database,vkConfig), communitySupport:vkConfig.communitySupport===true,
     verify: createVkLaunchVerifier(appId, secret, now),
     leaderboard: serviceKey?.trim() ? createVkLeaderboard(database, (userId, score) => publishScore(serviceKey.trim(), userId, score)) : null,
@@ -249,6 +262,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   try {
     const server = await createArchiveServer(database, undefined, {
       appId: process.env.VK_APP_ID, secret: process.env.VK_APP_SECRET, tunnelHost: process.env.VK_TUNNEL_HOST,
+      deletionJournal: process.env.VK_DELETION_JOURNAL,
       legalDocuments: {
         agreementUrl:process.env.VK_AGREEMENT_URL, agreementVersion:process.env.VK_AGREEMENT_VERSION,
         privacyUrl:process.env.VK_PRIVACY_URL, privacyVersion:process.env.VK_PRIVACY_VERSION,

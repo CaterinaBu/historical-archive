@@ -3,8 +3,8 @@ import {RequestError} from './request-error.js';
 // Caller locks the wallet first, then reads the order within the transaction.
 export async function reverse(db,player,order,state) {
   if(order.state!=='chargeable') return;
-  const reversed=Math.min(player.paid,order.credited);
-  await db.query('UPDATE archive_players SET paid=paid-$2 WHERE id=$1',[player.id,reversed]);
+  const reversed=order.player && player?.id===order.player ? Math.min(player.paid,order.credited) : 0;
+  if (reversed) await db.query('UPDATE archive_players SET paid=paid-$2 WHERE id=$1',[player.id,reversed]);
   await db.query('UPDATE archive_orders SET state=$2,reversed=$3,review_needed=$4,changed_at=now() WHERE receipt=$1',
     [order.receipt,state,reversed,reversed<order.credited]);
 }
@@ -21,15 +21,15 @@ async function vkCall(key,method,params) {
 export function paymentAdmin(database,{appId,paymentAdminId,serviceKey,paymentMode},call=vkCall) {
   const allowed=user=>/^[1-9]\d*$/.test(paymentAdminId??'') && user===paymentAdminId;
   const columns=`SELECT o.receipt,o.order_id,o.test,o.votes,o.clips,o.state,o.created_at,o.review_needed,
-    o.refund_requested_at,o.reversed,p.vk_user_id,p.id AS player,p.paid
-    FROM archive_orders o JOIN archive_players p ON p.id=o.player WHERE o.app=$1`;
+    o.refund_requested_at,o.reversed,o.vk_user_id,o.player,COALESCE(p.paid,0) AS paid
+    FROM archive_orders o LEFT JOIN archive_players p ON p.id=o.player WHERE o.app=$1`;
   return {allowed, async handle(user,method,url) {
     if(!allowed(user)) throw new RequestError(403,'Нет доступа.');
     const base='/api/admin/payments';
     if(method==='GET' && url.pathname===base) {
       const q=url.searchParams.get('q')??'',before=Number(url.searchParams.get('before')||2147483648);
       if(!/^\d{0,19}$/.test(q)||!Number.isSafeInteger(before)) throw new RequestError(400,'Проверьте номер.');
-      const {rows}=await database.query(columns+` AND ($2='' OR o.order_id=$2 OR p.vk_user_id=$2)
+      const {rows}=await database.query(columns+` AND ($2='' OR o.order_id=$2 OR o.vk_user_id=$2)
         AND o.receipt<$3::bigint ORDER BY o.receipt DESC LIMIT 31`,[appId,q,before]);
       return {rows:rows.slice(0,30).map(({player,...row})=>row),more:rows.length>30};
     }
@@ -67,7 +67,7 @@ export function paymentAdmin(database,{appId,paymentAdminId,serviceKey,paymentMo
     }
     await database.transaction(async db=>{
       const {rows:[player]}=await db.query('SELECT id,paid FROM archive_players WHERE id=$1 FOR UPDATE',[order.player]);
-      const {rows:[current]}=await db.query('SELECT * FROM archive_orders WHERE receipt=$1',[receipt]);
+      const {rows:[current]}=await db.query('SELECT * FROM archive_orders WHERE receipt=$1 FOR UPDATE',[receipt]);
       await reverse(db,player,current,'refunded');
     });
     return {message:'VK подтвердил возврат по заказу № '+id+'.'};
