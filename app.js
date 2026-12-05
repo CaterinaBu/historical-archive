@@ -85,6 +85,7 @@ const initialState = (today = moscowDay()) => ({
 });
 let storageKey;
 let handleStorageError;
+let legalDocuments;
 let storageFailed = false;
 let state;
 let accountChanges = { finds:{}, audio:{}, initialAudio:null };
@@ -1651,6 +1652,10 @@ function settings() {
 }
 function about() {
   return `<div class="stack">${heading('Об игре')}${supportLink}
+   ${legalDocuments ? `<section class="surface stack compact"><h2>Документы</h2>
+    <a href="${e(legalDocuments.agreement.url)}" target="_blank" rel="noopener noreferrer">Пользовательское соглашение</a>
+    <a href="${e(legalDocuments.privacy.url)}" target="_blank" rel="noopener noreferrer">Политика конфиденциальности</a>
+   </section>` : ''}
    <section class="surface stack">
      <p><strong>Дорогой сотрудник Архива!</strong></p>
      <p>${label('Пусть эта игра поможет вспомнить забытое и узнать новое. Особенно здорово, если после очередного вопроса захочется почитать о ком-нибудь подробнее.')}</p>
@@ -1882,12 +1887,13 @@ document.addEventListener('click', event=>{
   const control=event.target.closest('[data-action]');
   if (control&&!control.disabled&&control.getAttribute('aria-disabled')!=='true') actions[control.dataset.action]?.(control.dataset.id);
 });
-export async function startArchive(key, onStorageError) {
+export async function startArchive(key, onStorageError, initialProgress) {
   handleStorageError = onStorageError;
   state = initialState();
   try {
-    const progress = databaseProgress ? await quizProgress.load() : null;
+    const progress = databaseProgress ? initialProgress ?? await quizProgress.load() : null;
     storageKey = progress?.settingsProfile ? `${key}-${progress.settingsProfile}` : key;
+    legalDocuments = progress?.legalDocuments;
     paymentMode=progress?.paymentMode;
     isPaymentAdmin=progress?.paymentAdmin===true;
     communitySupport=progress?.communitySupport;

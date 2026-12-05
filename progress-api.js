@@ -14,12 +14,13 @@ async function request(path, method = 'GET', body, keepalive = false, ticket) {
   }
   const response = await fetch(`/api/${path}`, options);
   const payload = await response.json();
-  if (!response.ok) throw Object.assign(new Error(payload.error), { status: response.status });
+  if (!response.ok) throw Object.assign(new Error(payload.error), { status: response.status, legalDocuments:payload.legalDocuments });
   return payload;
 }
 
 export const quizProgress = {
   load: () => request('progress'),
+  acceptLegal: versions => request('legal/accept','POST',versions),
   saveProfile: profile => request('profile', 'PATCH', profile, true),
   vkLeaderboard: () => request('rankings/vk-friends', 'POST'),
   dayEntry: () => request('day-entry', 'POST'),

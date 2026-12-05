@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 
 export async function openDatabase({ url, directory = '.local-postgres' } = {}) {
-  const migrations = await Promise.all(['001-quiz-progress.sql', '002-vk-identity.sql', '003-account-profile.sql', '004-daily-game.sql', '005-shop.sql', '006-ranking-profile.sql', '007-vk-friends-leaderboard.sql','008-ads.sql','009-orders.sql','010-refunds.sql']
+  const migrations = await Promise.all(['001-quiz-progress.sql', '002-vk-identity.sql', '003-account-profile.sql', '004-daily-game.sql', '005-shop.sql', '006-ranking-profile.sql', '007-vk-friends-leaderboard.sql','008-ads.sql','009-orders.sql','010-refunds.sql','011-legal-acceptance.sql']
     .map(file => readFile(new URL(file, import.meta.url), 'utf8')));
   if (!url) {
     const { PGlite } = await import('@electric-sql/pglite');

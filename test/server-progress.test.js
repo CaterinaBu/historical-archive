@@ -35,6 +35,67 @@ async function questionsFromDatabase(database, round) {
   return row.questions;
 }
 
+test('VK progress requires the current documents and records each accepted version pair once', async () => {
+  const database = await openDatabase({ directory:'memory://' });
+  const date = new Date('2026-12-05T10:00:00Z');
+  const appId = '54926343';
+  const secret = 'legal-test-key';
+  const authorizationFor = userId => {
+    const timestamp = Math.floor(date.getTime()/1000);
+    const params = `vk_app_id=${appId}&vk_ts=${timestamp}&vk_user_id=${userId}`;
+    const signature = createHmac('sha256',secret).update(params).digest('base64url');
+    return `Bearer ${params}&sign=${signature}`;
+  };
+  const authorization = authorizationFor('1001');
+  const documents = {
+    agreementUrl:'https://archive.example/terms-1.pdf', agreementVersion:'v1',
+    privacyUrl:'https://archive.example/privacy-1.pdf', privacyVersion:'v1',
+  };
+  const versions = {agreementVersion:'v1',privacyVersion:'v1'};
+  let server;
+  try {
+    await assert.rejects(createArchiveServer(database,()=>date,{appId,secret,legalDocuments:{...documents,privacyUrl:'http://archive.example/privacy-1.pdf'}}),/HTTPS/);
+    server = await launch(database,()=>date,{appId,secret,legalDocuments:documents});
+    const {payload:gate} = await api(server,'progress',{authorization,status:428});
+    assert.deepEqual(gate.legalDocuments,{
+      agreement:{url:documents.agreementUrl,version:'v1'},privacy:{url:documents.privacyUrl,version:'v1'},
+    });
+    await api(server,`quiz/${randomUUID()}`,{method:'PUT',authorization,status:428});
+    const accept = (body,status=200,auth=authorization) =>
+      api(server,'legal/accept',{method:'POST',authorization:auth,body,status});
+    await accept(versions,401,'Bearer invalid');
+    await accept({agreementVersion:'v1'},409);
+    const {rows:[uncreated]} = await database.query('SELECT count(*)::int AS count FROM archive_players');
+    assert.equal(uncreated.count,0);
+    await Promise.all([accept(versions),accept(versions)]);
+    const {payload:progress} = await api(server,'progress',{authorization});
+    assert.equal(progress.legalDocuments.privacy.version,'v1');
+    const {rows:[first]} = await database.query('SELECT * FROM archive_legal_acceptances');
+    assert.equal(first.player_id,progress.settingsProfile);
+    assert.ok(first.accepted_at);
+    await api(server,'progress',{authorization:authorizationFor('1002'),status:428});
+
+    await server.close();
+    server = null;
+    server = await launch(database,()=>date,{appId,secret,legalDocuments:{...documents,
+      privacyUrl:'https://archive.example/privacy-2.pdf',privacyVersion:'v2',
+    }});
+    await api(server,'progress',{authorization,status:428});
+    const {payload:changed} = await accept(versions,409);
+    assert.equal(changed.legalDocuments.privacy.version,'v2');
+    await accept({...versions,privacyVersion:'v2'});
+    const {payload:current} = await api(server,'progress',{authorization});
+    assert.equal(current.settingsProfile,progress.settingsProfile);
+    const {rows} = await database.query('SELECT * FROM archive_legal_acceptances ORDER BY privacy_version');
+    assert.equal(rows.length,2);
+    assert.deepEqual(rows[0],first);
+    assert.equal(rows[1].privacy_version,'v2');
+  } finally {
+    await server?.close();
+    await database.close();
+  }
+});
+
 test('ordinary quiz preserves partial progress and credits a completed round once across retries and restarts', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'archive-test-'));
   let date = new Date('2026-11-27T20:59:00Z');

@@ -1,3 +1,5 @@
+import { quizProgress } from './progress-api.js';
+
 const app = document.querySelector('#app');
 
 function showStatus(message) {
@@ -33,11 +35,103 @@ function onStorageError(error) {
     : 'Не удалось сохранить прогресс. Проверьте, разрешено ли браузеру хранить данные сайта, и попробуйте снова.');
 }
 
+function showLegalDocuments(documents, proceed, message = '') {
+  const main = document.createElement('main');
+  main.id = 'main';
+  main.className = 'frame legal-entry';
+  const form = document.createElement('form');
+  form.className = 'surface stack';
+  const title = document.createElement('h1');
+  title.tabIndex = -1;
+  title.textContent = 'Перед началом игры';
+  const text = document.createElement('p');
+  text.textContent = 'Ознакомьтесь с документами «Исторического архива», чтобы продолжить.';
+  form.append(title,text);
+
+  const checks = [];
+  for (const [key, name, statement] of [
+    ['agreement','Пользовательское соглашение','Принимаю пользовательское соглашение.'],
+    ['privacy','Политика конфиденциальности','Подтверждаю ознакомление с политикой конфиденциальности.'],
+  ]) {
+    const {url,version} = documents[key];
+    const link = document.createElement('a');
+    link.href = url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = `${name} · версия ${version}`;
+    const label = document.createElement('label');
+    label.className = 'setting legal-check';
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.required = true;
+    label.append(check,statement);
+    form.append(link,label);
+    checks.push(check);
+  }
+
+  const status = document.createElement('p');
+  status.setAttribute('role','status');
+  status.className = 'small';
+  status.textContent = message;
+  const submit = document.createElement('button');
+  submit.className = 'btn primary';
+  submit.type = 'submit';
+  submit.textContent = 'Принять и продолжить';
+  submit.disabled = true;
+  form.append(submit,status);
+  main.append(form);
+  app.replaceChildren(main);
+  title.focus();
+
+  let pending = false;
+  const checked = () => checks.every(check=>check.checked);
+  const update = () => {submit.disabled = pending || !checked();};
+  form.addEventListener('input',update);
+  form.addEventListener('submit',async event => {
+    event.preventDefault();
+    if (pending || !checked()) return;
+    pending = true;
+    update();
+    status.textContent = '';
+    try {
+      await quizProgress.acceptLegal({
+        agreementVersion:documents.agreement.version,
+        privacyVersion:documents.privacy.version,
+      });
+      proceed(await quizProgress.load());
+    } catch (error) {
+      if ((error.status === 409 || error.status === 428) && error.legalDocuments) {
+        showLegalDocuments(error.legalDocuments,proceed,'Документы обновились. Ознакомьтесь с новыми версиями.');
+      } else {
+        status.textContent = error.status === 401 ? 'Откройте игру заново из ВКонтакте.' : 'Не удалось продолжить. Попробуйте ещё раз.';
+        pending = false;
+        update();
+      }
+    }
+  });
+}
+
+async function loadVkProgress() {
+  try {
+    return await quizProgress.load();
+  } catch (error) {
+    if (error.status !== 428 || !error.legalDocuments) throw error;
+    return new Promise(resolve => showLegalDocuments(error.legalDocuments,resolve));
+  }
+}
+
 async function start() {
   try {
-    if (vkLaunch) window.vkBridge?.send('VKWebAppInit').catch(() => console.warn('VK Bridge не подтвердил запуск.'));
+    let progress;
+    if (vkLaunch) {
+      window.vkBridge?.send('VKWebAppInit').catch(() => console.warn('VK Bridge не подтвердил запуск.'));
+      try {progress = await loadVkProgress();} catch (error) {
+        onStorageError(error);
+        return false;
+      }
+    }
     const { startArchive } = await import('./app.js');
-    return await startArchive(storageKey, onStorageError);
+    return await startArchive(storageKey, onStorageError, progress);
   } catch (error) {
     console.error(error);
     showStatus('Не удалось открыть архив. Попробуйте загрузить игру снова.');
