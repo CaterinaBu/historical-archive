@@ -197,7 +197,8 @@ body[data-platform=vk] #app.quiz-page{overscroll-behavior-y:auto}
 .rank-avatar img{width:100%;height:100%;object-fit:cover}
 .initial{display:grid;place-items:center;width:28px;height:28px;border-radius:8px;background:#e8deca;font-weight:700;font-size:.79rem}
 .field{display:grid;gap:6px;font-weight:650;min-width:0}
-.field input{width:100%;min-height:46px;border-radius:10px;border:1px solid #b5a88d;background:var(--surface);padding:9px 12px;color:var(--ink)}
+.field input,.field textarea,.field select{width:100%;min-height:46px;border-radius:10px;border:1px solid #b5a88d;background:var(--surface);padding:9px 12px;color:var(--ink)}
+.field textarea{resize:vertical;font:inherit}
 .field input[type=checkbox]{min-height:0;width:23px;height:23px;accent-color:var(--green)}
 .setting{display:flex;align-items:center;justify-content:space-between;gap:10px}
 .setting input[type=checkbox]{width:22px;height:22px;margin:0;accent-color:var(--green);flex:none}

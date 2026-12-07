@@ -14,6 +14,7 @@ import { createOrders } from './orders.js';
 import { createLegalAcceptance } from './legal.js';
 import { openDeletionJournal } from './account-deletion.js';
 import { createFirstRoundAnalytics } from './first-round-analytics.js';
+import { createNotifications } from './notifications.js';
 import { createQuiz } from './quiz.js';
 import { RequestError } from './request-error.js';
 import { createVkLaunchVerifier } from './vk-launch.js';
@@ -41,13 +42,13 @@ function json(response, status, payload) {
   response.end(JSON.stringify(payload));
 }
 
-async function readJson(request) {
+async function readJson(request, maxBytes = 1024) {
   if (request.headers['content-type'] !== 'application/json') throw new RequestError(415, 'Ожидается JSON.');
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 1024) throw new RequestError(413, 'Запрос слишком длинный.');
+    if (size > maxBytes) throw new RequestError(413, 'Запрос слишком длинный.');
     chunks.push(chunk);
   }
   try {
@@ -119,6 +120,12 @@ async function handleApi(request, response, url, quiz, vk) {
         if (!vk.admin.allowed(userId)) throw new RequestError(403,'Нет доступа.');
         return json(response,200,await vk.analytics.report());
       }
+      if (path === '/api/admin/notifications' && vk.notifications) {
+        if (!vk.admin.allowed(userId)) throw new RequestError(403,'Нет доступа.');
+        if (request.method === 'GET') return json(response,200,await vk.notifications.overview());
+        if (request.method === 'POST') return json(response,202,await vk.notifications.queue(await readJson(request, 4096)));
+        throw new RequestError(405,'Метод не поддерживается.');
+      }
       return json(response,200,await vk.admin.handle(userId,request.method,url));
     }
     const profile = request.headers['x-archive-profile'];
@@ -142,10 +149,15 @@ async function handleApi(request, response, url, quiz, vk) {
     if (legal && !await legal.accepted(player)) {
       return json(response,428,{error:'Откройте игру заново и ознакомьтесь с актуальными документами.',legalDocuments:legal.documents});
     }
+    if (vk.notifications && request.method === 'PUT' && path === '/api/notifications') {
+      return json(response,200,await vk.notifications.consent(player,await readJson(request)));
+    }
     if (loadProgress) return json(response, 200, {
       ...await quiz.progress(player), communitySupport:vk.communitySupport, paymentAdmin:vk.admin.allowed(userId),
       paymentMode:vk.orders.mode(userId), settingsProfile:player, legalDocuments:legal?.documents, deletionEnabled:Boolean(vk.deletion),
       firstRoundAnalytics:vk.analytics ? await vk.analytics.state(player) : undefined,
+      notifications:vk.notifications
+        ? await vk.notifications.visit(player,url.searchParams.get('zone'),request.headers.authorization) : undefined,
     });
   } else {
     player = request.headers.cookie?.match(playerCookie)?.[1];
@@ -235,9 +247,14 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
   if (vkConfig.firstRoundAnalytics && (!legal || !appId || !secret)) {
     throw new Error('Для аналитики первой партии настройте VK и версии документов.');
   }
+  if (vkConfig.notifications && (!legal || !appId || !secret || !serviceKey?.trim())) {
+    throw new Error('Для уведомлений настройте VK, сервисный ключ и версии документов.');
+  }
   const vk = appId || secret ? {
     appId,
     legal,
+    notifications: vkConfig.notifications
+      ? await createNotifications(database,now,{...vkConfig,serviceKey:serviceKey.trim()},legal.documents) : null,
     analytics: vkConfig.firstRoundAnalytics ? createFirstRoundAnalytics(database,now,legal.documents.privacy.version) : null,
     deletion: await openDeletionJournal(database,vkConfig.deletionJournal),
     admin:paymentAdmin(database,vkConfig), orders:createOrders(database,vkConfig), communitySupport:vkConfig.communitySupport===true,
@@ -254,7 +271,7 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
   if (vk) index = index.replace('<script type="module"', '<script src="vendor/vk-bridge.js"></script>\n<script type="module"');
   const quiz = createQuiz(database, createArchiveContent(...sources.map(source => JSON.parse(source))), now, vk?.analytics);
 
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     try {
       const host = request.headers.host ?? '';
       if (!/^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(host) && host.toLowerCase() !== tunnelHost?.toLowerCase()) {
@@ -272,6 +289,17 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
       }
     }
   });
+  if (vk?.notifications) {
+    let timer;
+    server.once('listening', () => {
+      timer = setInterval(() => {
+        void vk.notifications.tick().catch(() => console.error('Не удалось обработать очередь уведомлений.'));
+      }, 30_000);
+      timer.unref();
+    });
+    server.once('close', () => clearInterval(timer));
+  }
+  return server;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -281,6 +309,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       appId: process.env.VK_APP_ID, secret: process.env.VK_APP_SECRET, tunnelHost: process.env.VK_TUNNEL_HOST,
       deletionJournal: process.env.VK_DELETION_JOURNAL,
       firstRoundAnalytics: process.env.VK_FIRST_ROUND_ANALYTICS === 'on',
+      notifications: process.env.VK_NOTIFICATIONS === 'on',
       legalDocuments: {
         agreementUrl:process.env.VK_AGREEMENT_URL, agreementVersion:process.env.VK_AGREEMENT_VERSION,
         privacyUrl:process.env.VK_PRIVACY_URL, privacyVersion:process.env.VK_PRIVACY_VERSION,

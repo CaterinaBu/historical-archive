@@ -88,6 +88,8 @@ let handleStorageError;
 let legalDocuments;
 let firstRoundAnalytics;
 let analyticsConsentTask;
+let notificationPreferences;
+let notificationConsentPending = false;
 const trackedStages = new Set();
 let deletionEnabled = false;
 let accountDeleted = false;
@@ -213,8 +215,15 @@ async function refreshAccount() {
   accountReading = true;
   const revision = audioRevision;
   const receivedProgress = progressRevision;
+  const receivedNotificationPreferences = notificationPreferences;
   try {
     const progress = await quizProgress.load();
+    if (!notificationConsentPending && receivedNotificationPreferences === notificationPreferences) {
+      const changed = progress.notifications?.reminders !== notificationPreferences?.reminders ||
+        progress.notifications?.news !== notificationPreferences?.news;
+      notificationPreferences = progress.notifications;
+      if (changed && route.page === 'settings') render(false);
+    }
     const previous = count(state.finds);
     applyAccountFinds(progress.finds);
     if (revision === audioRevision && !accountWriting && !accountChanges.initialAudio) applyAccountAudio(progress.audioSettings);
@@ -268,6 +277,7 @@ const titleFor = (id) => ({home:'Рабочий стол',collection:'Колле
 const communityUrl = 'https://vk.ru/club242008653';
 const gameVkUrl = 'https://vk.ru/app54926343';
 const dailyLinkHash = '#daily';
+const deskLinkHash = '#desk';
 const favoriteMethod = 'VKWebAppAddToFavorites';
 const vkLaunchParams = new URLSearchParams(location.search);
 const favoriteLaunch = vkLaunchParams.get('vk_ts');
@@ -275,6 +285,7 @@ let favoriteAdded = vkLaunchParams.get('vk_is_favorite') === '1';
 let favoriteSupported = false;
 let favoritePending = false;
 let dailyLinkPending = vkLaunch && location.hash === dailyLinkHash;
+let deskLinkPending = false;
 let archiveReady = false;
 let route = {page:'home',tab:'people'};
 let navigation = [];
@@ -311,15 +322,25 @@ window.vkBridge?.subscribe?.(({detail})=>{
   if (['VKWebAppViewHide','VKWebAppViewRestore'].includes(detail?.type)) {
     bridgeHidden=detail.type==='VKWebAppViewHide';
     sound.setViewHidden(bridgeHidden);
+    if (!bridgeHidden && archiveReady && notificationPreferences) void refreshAccount();
     syncBanner();
   }
-  if (detail?.type === 'VKWebAppChangeFragment' && /^#?\/?daily$/.test(detail.data?.location ?? '')) {
-    queueDailyLink();
+  if (detail?.type === 'VKWebAppChangeFragment') {
+    const fragment = detail.data?.location ?? '';
+    if (/^#?\/?daily$/.test(fragment)) queueDailyLink();
+    if (/^#?\/?desk$/.test(fragment)) queueDeskLink();
   }
 });
 function queueDailyLink() {
   if (!vkLaunch || storageFailed) return;
   dailyLinkPending = true;
+  deskLinkPending = false;
+  if (archiveReady) flushNotices();
+}
+function queueDeskLink() {
+  if (!vkLaunch || storageFailed || accountDeleted) return;
+  deskLinkPending = true;
+  dailyLinkPending = false;
   if (archiveReady) flushNotices();
 }
 let retryQuizRequest = null;
@@ -360,7 +381,7 @@ function back() {
 }
 window.addEventListener('popstate', ({state: locationState}) => {
   if (accountDeleted) return;
-  if (vkLaunch && !locationState?.archive && location.hash === dailyLinkHash) {
+  if (vkLaunch && !locationState?.archive && [dailyLinkHash, deskLinkHash].includes(location.hash)) {
     history.replaceState({archive:true,route,navigation},'');
     return;
   }
@@ -492,6 +513,13 @@ function flushNotices() {
     openPaymentLink=false;
     void payments();
     return;
+  }
+  if (deskLinkPending && !isPartyPage(route.page) && !['chapter','intro','intro-replay'].includes(route.page)) {
+    deskLinkPending = false;
+    if (route.page !== 'home') {
+      openRoot('home');
+      return;
+    }
   }
   if (dailyLinkPending && route.page !== 'question' && route.page !== 'chapter') {
     dailyLinkPending = false;
@@ -625,6 +653,7 @@ function home() {
       </section>
     </div>
     <div class="stack">
+      ${isPaymentAdmin && notificationPreferences ? button('Рассылки','notification-campaigns',{style:'btn secondary'}) : ''}
       ${isPaymentAdmin?button('Платежи','all-payments',{style:'btn secondary'}):''}
       ${isPaymentAdmin && firstRoundAnalytics?button('Аналитика первой партии','analytics-report',{style:'btn secondary'}):''}
       <h2>Сегодня в архиве</h2>
@@ -1508,6 +1537,7 @@ function changePayment(id,action) {
 }
 window.addEventListener('hashchange',()=>{
   if (location.hash === dailyLinkHash) queueDailyLink();
+  if (location.hash === deskLinkHash) queueDeskLink();
   if(location.hash==='#payments' && isPaymentAdmin) {openPaymentLink=true;flushNotices();}
 });
 function shop() {
@@ -1719,6 +1749,152 @@ async function showAnalyticsReport() {
       current.textContent = error.status ? error.message : 'Не удалось загрузить статистику.';
   }
 }
+function notificationSettings() {
+  if (!notificationPreferences) return '';
+  return `<section class="surface stack" data-notification-settings>
+    <h2>Уведомления ВКонтакте</h2>
+    <label class="setting"><span>Напоминания об игре</span>
+      <input type="checkbox" data-notification-topic="reminders" aria-describedby="reminder-description" ${notificationPreferences.reminders ? 'checked' : ''}></label>
+    <p id="reminder-description" class="small subtle">Напомним в 19:00 по вашему времени после 3, 7 и 30 дней без игры.</p>
+    <label class="setting"><span>Новости и поздравления</span>
+      <input type="checkbox" data-notification-topic="news" aria-describedby="news-description" ${notificationPreferences.news ? 'checked' : ''}></label>
+    <p id="news-description" class="small subtle">Редкие новости «Исторического архива» и поздравления с праздниками.</p>
+  </section>`;
+}
+
+async function changeNotificationConsent(control) {
+  const topic = control.dataset.notificationTopic;
+  if (!notificationPreferences || notificationConsentPending || accountDeleted) return;
+  const enabled = control.checked;
+  const active = notificationPreferences.reminders || notificationPreferences.news;
+  const setting = control.closest('[data-notification-settings]');
+  const toggleInputs = disabled => setting.querySelectorAll('input').forEach(input => { input.disabled = disabled; });
+  notificationConsentPending = true;
+  toggleInputs(true);
+  try {
+    if (enabled && !active) {
+      const { data, cancelled } = await sendSocialMethod('VKWebAppAllowNotifications');
+      if (data?.result !== true) {
+        if (!cancelled) announces('ВКонтакте не подтвердил разрешение на уведомления.');
+        return;
+      }
+    }
+    if (accountDeleted) return;
+    notificationPreferences = await quizProgress.notificationConsent(topic,enabled);
+    if (!notificationPreferences.reminders && !notificationPreferences.news) {
+      await sendSocialMethod('VKWebAppDenyNotifications');
+    }
+    announces(enabled ? 'Подписка включена.' : 'Подписка отключена.');
+  } catch (error) {
+    announces(error.status === 401 ? 'Откройте игру заново из ВКонтакте.' : 'Не удалось сохранить подписку. Попробуйте снова.');
+  } finally {
+    notificationConsentPending = false;
+    for (const input of app.querySelectorAll('[data-notification-topic]')) {
+      input.checked = notificationPreferences?.[input.dataset.notificationTopic] === true;
+      input.disabled = false;
+    }
+    if (control.isConnected) control.focus({preventScroll:true});
+  }
+}
+
+const notificationDestinations = { desk:'Рабочий стол', daily:'Игра дня' };
+const campaignDate = new Intl.DateTimeFormat('ru-RU',{ dateStyle:'short', timeStyle:'short' });
+
+async function openNotificationCampaigns() {
+  if (!isPaymentAdmin || !notificationPreferences) return;
+  showDialog('notifications','Рассылки','<p role="status">Загружаем список…</p>');
+  const loading = modal.querySelector('[role="status"]');
+  try {
+    const { subscribers, campaigns } = await quizProgress.notificationCampaigns();
+    if (!loading.isConnected || modalKey !== 'notifications') return;
+    const history = campaigns.map(campaign => `<article class="note stack compact">
+      <p>${e(campaign.message)}</p>
+      <p class="small subtle">${e(campaignDate.format(new Date(campaign.created_at)))} · Принято VK ${number(campaign.sent)}
+      ${campaign.pending ? ` · В очереди ${number(campaign.pending)}` : ''}
+      ${campaign.rejected ? ` · Отклонено VK ${number(campaign.rejected)}` : ''}
+      ${campaign.skipped ? ` · Пропущено ${number(campaign.skipped)}` : ''}
+      ${campaign.uncertain ? ` · Нет подтверждения ${number(campaign.uncertain)}` : ''}</p></article>`).join('');
+    showDialog('notifications','Рассылки',`
+      <p>Подписчиков на новости и поздравления — ${number(subscribers)}.</p>
+      <div class="buttons">
+        ${button('Написать сообщение','compose-notification',{disabled:!subscribers})}
+        ${button('Обновить','notification-campaigns',{style:'btn secondary'})}
+      </div>
+      ${history ? `<h3>Последние рассылки</h3>${history}` : ''}`);
+  } catch (error) {
+    if (loading.isConnected && modalKey === 'notifications') {
+      loading.textContent = error.status ? error.message : 'Не удалось загрузить рассылки.';
+    }
+  }
+}
+
+function composeNotification(draft = { id:crypto.randomUUID(), message:'', destination:'desk' }) {
+  if (!isPaymentAdmin || !notificationPreferences) return;
+  showDialog('notification-compose','Новое сообщение',`
+    <form class="stack" data-notification-form>
+      <label class="field">Текст уведомления
+        <textarea name="message" rows="4" required aria-describedby="notification-length">${e(draft.message)}</textarea>
+      </label>
+      <p id="notification-length" class="small subtle"></p>
+      <label class="field">Открыть по нажатию
+        <select name="destination">
+          ${Object.entries(notificationDestinations).map(([id,title]) =>
+            `<option value="${id}" ${id === draft.destination ? 'selected' : ''}>${e(title)}</option>`).join('')}
+        </select>
+      </label>
+      <div class="buttons">
+        ${button('К рассылкам','notification-campaigns',{style:'btn secondary'})}
+        <button class="btn primary" type="submit">Предпросмотр</button>
+      </div>
+    </form>`);
+  const form = modal.querySelector('[data-notification-form]');
+  const input = form.elements.message;
+  const updateLength = () => {
+    const length = [...input.value.trim()].length;
+    form.querySelector('#notification-length').textContent = `${length} из 250 символов`;
+    input.setCustomValidity(length > 250 ? 'Сократите сообщение до 250 символов.' : length === 0 ? 'Напишите сообщение.' : '');
+  };
+  form.addEventListener('input',updateLength);
+  updateLength();
+  form.addEventListener('submit',event => {
+    event.preventDefault();
+    previewNotification({ ...draft, message:input.value.trim(), destination:form.elements.destination.value });
+  });
+}
+
+function previewNotification(draft) {
+  showDialog('notification-preview','Отправить подписчикам?',`
+    <p class="note">${e(draft.message)}</p>
+    <p>По нажатию откроется «${e(notificationDestinations[draft.destination])}». Сообщение получат подписчики на новости и поздравления.</p>
+    <p class="small subtle" role="status"></p>
+    <div class="buttons">
+      <button class="btn secondary" type="button" data-edit-notification>Изменить</button>
+      <button class="btn primary" type="button" data-send-notification>Отправить</button>
+    </div>`);
+  const edit = modal.querySelector('[data-edit-notification]');
+  const send = modal.querySelector('[data-send-notification]');
+  const status = modal.querySelector('[role="status"]');
+  edit.addEventListener('click',()=>composeNotification(draft));
+  send.addEventListener('click',async () => {
+    if (send.disabled || accountDeleted) return;
+    send.disabled = edit.disabled = true;
+    status.textContent = 'Сохраняем рассылку…';
+    try {
+      const { total } = await quizProgress.sendNotification(draft);
+      if (modalKey !== 'notification-preview' || !status.isConnected) return;
+      showDialog('notification-queued','Рассылка',`
+        <p>${total ? `Поставлено в очередь. Получателей — ${number(total)}.` : 'На момент отправки подписчиков не было.'}</p>
+        ${button('К рассылкам','notification-campaigns')}`);
+    } catch (error) {
+      if (!status.isConnected || modalKey !== 'notification-preview') return;
+      status.textContent = error.status && error.status < 500 ? error.message :
+        'Не удалось проверить статус. Можно нажать «Отправить» ещё раз для той же рассылки.';
+      send.disabled = false;
+      edit.disabled = Boolean(!error.status || error.status >= 500);
+    }
+  });
+}
+
 function settings() {
   return `<div class="stack">${heading('Настройки')}
    <section class="surface stack"><h2>Звук</h2>
@@ -1726,7 +1902,7 @@ function settings() {
     ${audioCheckbox('effects','Звуковые эффекты',state.effects,'data-setting')}
     <label class="setting volume"><span>Громкость музыки</span><input type="range" min="0" max="100" value="${state.musicVolume}" data-volume="musicVolume"></label>
     <label class="setting volume"><span>Громкость эффектов</span><input type="range" min="0" max="100" value="${state.effectsVolume}" data-volume="effectsVolume"></label>
-   </section>${firstRoundAnalytics && (firstRoundAnalytics.enabled || firstRoundAnalytics.eligible && !state.started) ? `
+   </section>${notificationSettings()}${firstRoundAnalytics && (firstRoundAnalytics.enabled || firstRoundAnalytics.eligible && !state.started) ? `
     <section class="surface stack"><h2>Аналитика первой партии</h2>
       <p class="small subtle">${label('В общую статистику попадают только этапы первой партии. При отключении записи аналитики удаляются.')}</p>
       ${button(firstRoundAnalytics.enabled?'Отключить аналитику':'Включить аналитику','analytics-setting',{style:'btn secondary',disabled:Boolean(analyticsConsentTask)})}
@@ -1870,6 +2046,9 @@ app.addEventListener('change', event=>{
   sound.update(state);
   if (setting) sound.unlock(state);
 });
+app.addEventListener('change', event=>{
+  if (event.target.matches('input[data-notification-topic]')) void changeNotificationConsent(event.target);
+});
 app.addEventListener('input', event=>{
   if (event.target.form?.id==='donation') showDonationError(event.target.form,'');
   const volume=event.target.dataset.volume;
@@ -1905,6 +2084,8 @@ const actions = { double:doubleReward,
   'copy-link':()=>shareOption('copy'),
   'publish-result':publishResult,
   'analytics-report':showAnalyticsReport,
+  'notification-campaigns':openNotificationCampaigns,
+  'compose-notification':()=>composeNotification(),
   'analytics-setting':()=>updateAnalyticsConsent(!firstRoundAnalytics?.enabled),
   'confirm-delete-player':confirmAccountDeletion, 'delete-player':deleteAccount,
   'confirm-audio':()=>{
@@ -2029,6 +2210,7 @@ export async function startArchive(key, onStorageError, initialProgress) {
     storageKey = progress?.settingsProfile ? `${key}-${progress.settingsProfile}` : key;
     legalDocuments = progress?.legalDocuments;
     firstRoundAnalytics = progress?.firstRoundAnalytics;
+    notificationPreferences = progress?.notifications;
     deletionEnabled = progress?.deletionEnabled === true;
     paymentMode=progress?.paymentMode;
     isPaymentAdmin=progress?.paymentAdmin===true;

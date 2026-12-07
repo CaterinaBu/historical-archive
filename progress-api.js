@@ -1,6 +1,7 @@
 const vkLaunch = document.body.dataset.platform === 'vk';
 const vkParams = vkLaunch ? window.location.search.slice(1) : '';
 let vkProfile;
+const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Moscow';
 
 async function request(path, method = 'GET', body, keepalive = false, ticket) {
   const headers = ticket ? {'X-Ad-Ticket':ticket} : {};
@@ -22,7 +23,7 @@ async function request(path, method = 'GET', body, keepalive = false, ticket) {
 
 export const quizProgress = {
   async load() {
-    const progress = await request('progress');
+    const progress = await request(vkLaunch ? 'progress?' + new URLSearchParams({ zone:timeZone() }) : 'progress');
     vkProfile = progress.settingsProfile;
     return progress;
   },
@@ -31,6 +32,9 @@ export const quizProgress = {
   analyticsConsent: enabled => request('first-round-analytics/consent','POST',{enabled}),
   analyticsEvent: (event,roundId) => request('first-round-analytics/event','POST',{event,roundId},true),
   analyticsReport: () => request('admin/first-round-analytics'),
+  notificationConsent: (topic, enabled) => request('notifications','PUT',{topic,enabled,zone:timeZone()}),
+  notificationCampaigns: () => request('admin/notifications'),
+  sendNotification: campaign => request('admin/notifications','POST',campaign),
   saveProfile: profile => request('profile', 'PATCH', profile, true),
   vkLeaderboard: () => request('rankings/vk-friends', 'POST'),
   dayEntry: () => request('day-entry', 'POST'),
