@@ -9,7 +9,11 @@ export function createArchiveAudio(files) {
   let soundtrackStart=0;
   let nextCue=0;
   let options;
+  let viewHidden=false;
+  let changingPlayback=false;
   const effectsGainPerPercent=.002;
+  const hidden=()=>document.hidden || viewHidden;
+  const soundEnabled=()=>options?.audioConfigured && (options.music || options.effects);
 
   function musicLevel(percent) {
     const quietPoint=35;
@@ -50,7 +54,7 @@ export function createArchiveAudio(files) {
       background.stop();
       background=null;
     }
-    if (document.hidden || context.state!=='running' || !musicEnabled || background || !buffers.has('background')) return;
+    if (hidden() || context.state!=='running' || !musicEnabled || background || !buffers.has('background')) return;
     background=context.createBufferSource();
     background.buffer=buffers.get('background');
     background.loop=true;
@@ -64,7 +68,7 @@ export function createArchiveAudio(files) {
 
   function unlock(settings) {
     options=settings;
-    if (!AudioContextClass || document.hidden || !options?.audioConfigured || (!options.music && !options.effects)) return;
+    if (!AudioContextClass || hidden() || !soundEnabled()) return;
     if (!context) {
       context=new AudioContextClass();
       musicGain=context.createGain();
@@ -82,12 +86,11 @@ export function createArchiveAudio(files) {
           }).catch(()=>{});
       }
     }
-    if (context.state==='running') update();
-    else context.resume().then(()=>update()).catch(()=>{});
+    visibility();
   }
 
   function play(kind) {
-    if (!context || context.state!=='running' || document.hidden || !options.audioConfigured || !options.effects || !buffers.has(kind)) return;
+    if (!context || context.state!=='running' || hidden() || !options.audioConfigured || !options.effects || !buffers.has(kind)) return;
     const now=context.currentTime;
     let at=background&&kind==='event'?Math.max(now,nextCue):now;
     if (background) {
@@ -107,14 +110,29 @@ export function createArchiveAudio(files) {
   }
 
   function visibility() {
-    if (!context) return;
-    if (document.hidden) {
-      stopEffects();
-      context.suspend().catch(()=>{});
-    } else {
-      unlock(options);
+    if (!context || context.state==='closed') return;
+    const pause=hidden();
+    if (pause) stopEffects();
+    if (changingPlayback) return;
+    if (pause ? context.state==='suspended' : context.state==='running' || !soundEnabled()) {
+      if (!pause) update();
+      return;
     }
+    changingPlayback=true;
+    const change=pause?context.suspend():context.resume();
+    change.then(()=>{
+      if (!hidden()) update();
+    }).catch(()=>{}).finally(()=>{
+      changingPlayback=false;
+      if (pause!==hidden()) visibility();
+    });
   }
 
-  return {update,unlock,play,visibility};
+  function setViewHidden(value) {
+    if (viewHidden===value) return;
+    viewHidden=value;
+    visibility();
+  }
+
+  return {update,unlock,play,visibility,setViewHidden};
 }

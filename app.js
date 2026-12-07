@@ -307,6 +307,7 @@ document.addEventListener('visibilitychange',syncBanner);
 window.vkBridge?.subscribe?.(({detail})=>{
   if (['VKWebAppViewHide','VKWebAppViewRestore'].includes(detail?.type)) {
     bridgeHidden=detail.type==='VKWebAppViewHide';
+    sound.setViewHidden(bridgeHidden);
     syncBanner();
   }
   if (detail?.type === 'VKWebAppChangeFragment' && /^#?\/?daily$/.test(detail.data?.location ?? '')) {
