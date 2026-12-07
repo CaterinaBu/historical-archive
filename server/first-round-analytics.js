@@ -1,6 +1,7 @@
 import {RequestError} from './request-error.js';
 
-const days = 30;
+import { analyticsCutoff, analyticsDays, pruneFirstRoundAnalytics } from './retention.js';
+
 const dayMs = 86400000;
 const eligible = `NOT (p.finds ? '01') AND NOT EXISTS (
   SELECT 1 FROM archive_quiz_rounds WHERE player_id=p.id
@@ -9,12 +10,12 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{1
 
 export function createFirstRoundAnalytics(database, now, privacyVersion) {
   let prunedOn;
-  const cutoff = () => new Date(now().getTime()-days*dayMs).toISOString();
+  const cutoff = () => analyticsCutoff(now());
 
   async function prune() {
     const day = Math.floor(now().getTime()/dayMs);
     if (day === prunedOn) return;
-    await database.query('DELETE FROM archive_first_round_analytics WHERE consented_at < $1',[cutoff()]);
+    await pruneFirstRoundAnalytics(database,now());
     prunedOn=day;
   }
 
@@ -80,7 +81,7 @@ export function createFirstRoundAnalytics(database, now, privacyVersion) {
         count(*) FILTER (WHERE r.status='active')::integer AS unfinished
         FROM archive_first_round_analytics a LEFT JOIN archive_quiz_rounds r
           ON r.player_id=a.player_id AND r.id=a.round_id WHERE a.consented_at >= $1`,[cutoff()]);
-      return {days,counts};
+      return {days:analyticsDays,counts};
     },
   };
 }

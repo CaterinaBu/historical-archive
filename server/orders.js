@@ -39,28 +39,36 @@ export function createOrders(database,{appId,secret,paymentMode,testUser}) {
       if (p.app_id!==String(appId)||!positive(p.user_id)||p.receiver_id!==p.user_id||
           !positive(p.order_id)||!['get_item','order_status_change'].includes(kind)) return invalid();
       const allowed=test?tester(p.user_id):live;
-      // Missing refund details may only be resolved from a previously recorded order.
-      if(kind==='order_status_change' && p.status==='refunded' && (!p.item_id || !p.item_price)) {
-        const {rows:[saved]}=await database.query('SELECT sku,votes FROM archive_orders WHERE app=$1 AND test=$2 AND order_id=$3',[p.app_id,test,p.order_id]);
-        if(!saved) return invalid();
-        p.item_id ||= saved.sku;
-        p.item_price ||= String(saved.votes);
-      }
-      const sku=kind==='get_item'?p.item:p.item_id;
-      const pack=packs.find(([,clips])=>'clips_'+clips===sku);
-      if(!pack) return error(20,'Unknown item');
-      const [title,clips,price]=pack;
       if(kind==='get_item') {
+        const pack=packs.find(([,clips])=>'clips_'+clips===p.item);
+        if(!pack) return error(20,'Unknown item');
         if(!allowed) return invalid();
+        const [title,,price]=pack;
         const {rows} = await database.query('SELECT 1 FROM archive_players WHERE vk_app_id=$1 AND vk_user_id=$2',[p.app_id,p.user_id]);
-        return rows.length ? {response:{title,price,item_id:sku,discount:0,expiration:3600}} : invalid();
+        return rows.length ? {response:{title,price,item_id:p.item,discount:0,expiration:3600}} : invalid();
       }
-      if(p.item_price!==String(price)||!['chargeable','refunded','canceled'].includes(p.status)) return invalid();
+      if(!['chargeable','refunded','canceled'].includes(p.status)) return invalid();
       return database.transaction(async db=>{
         const {rows:[player]}=await db.query('SELECT id,paid FROM archive_players WHERE vk_app_id=$1 AND vk_user_id=$2 FOR UPDATE',[p.app_id,p.user_id]);
         const key=[p.app_id,test,p.order_id];
         const {rows:[old]}=await db.query('SELECT * FROM archive_orders WHERE app=$1 AND test=$2 AND order_id=$3 FOR UPDATE',key);
         const ack=receipt=>({response:{order_id:Number(p.order_id),app_order_id:receipt}});
+        if (!old) {
+          const {rows:[expired]}=await db.query(
+            'SELECT receipt FROM archive_expired_orders WHERE fingerprint=archive_order_fingerprint($1,$2,$3)',key);
+          if (expired) return ack(expired.receipt);
+        }
+        // A refund without an item can only describe a previously recorded order.
+        if(p.status==='refunded' && (!p.item_id || !p.item_price)) {
+          if(!old) return invalid();
+          p.item_id ||= old.sku;
+          p.item_price ||= String(old.votes);
+        }
+        const sku=p.item_id;
+        const pack=packs.find(([,clips])=>'clips_'+clips===sku);
+        if(!pack) return error(20,'Unknown item');
+        const [,clips,price]=pack;
+        if(p.item_price!==String(price)) return invalid();
         if(old) {
           if(old.vk_user_id!==p.user_id||old.sku!==sku||old.votes!==price) return invalid();
           if(old.state===p.status) return ack(old.receipt);

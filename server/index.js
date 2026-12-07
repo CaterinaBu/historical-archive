@@ -15,6 +15,7 @@ import { createLegalAcceptance } from './legal.js';
 import { openDeletionJournal } from './account-deletion.js';
 import { createFirstRoundAnalytics } from './first-round-analytics.js';
 import { createNotifications } from './notifications.js';
+import { enforceDataRetention } from './retention.js';
 import { createQuiz } from './quiz.js';
 import { RequestError } from './request-error.js';
 import { createVkLaunchVerifier } from './vk-launch.js';
@@ -299,6 +300,27 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
     });
     server.once('close', () => clearInterval(timer));
   }
+  if (vk && vkConfig.dataRetention) {
+    let timer;
+    let running = false;
+    const prune = async () => {
+      if (running) return;
+      running = true;
+      try {
+        await enforceDataRetention(database,now());
+      } catch {
+        console.error('Не удалось применить сроки хранения игровых данных.');
+      } finally {
+        running = false;
+      }
+    };
+    server.once('listening',() => {
+      // Let the first deployment health check complete before expiring any orders.
+      timer = setInterval(prune,60 * 60 * 1000);
+      timer.unref();
+    });
+    server.once('close', () => clearInterval(timer));
+  }
   return server;
 }
 
@@ -310,6 +332,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       deletionJournal: process.env.VK_DELETION_JOURNAL,
       firstRoundAnalytics: process.env.VK_FIRST_ROUND_ANALYTICS === 'on',
       notifications: process.env.VK_NOTIFICATIONS === 'on',
+      dataRetention: process.env.VK_DATA_RETENTION === 'on',
       legalDocuments: {
         agreementUrl:process.env.VK_AGREEMENT_URL, agreementVersion:process.env.VK_AGREEMENT_VERSION,
         privacyUrl:process.env.VK_PRIVACY_URL, privacyVersion:process.env.VK_PRIVACY_VERSION,

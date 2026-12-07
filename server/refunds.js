@@ -33,9 +33,15 @@ export function paymentAdmin(database,{appId,paymentAdminId,serviceKey,paymentMo
         AND o.receipt<$3::bigint ORDER BY o.receipt DESC LIMIT 31`,[appId,q,before]);
       return {rows:rows.slice(0,30).map(({player,...row})=>row),more:rows.length>30};
     }
-    const match=url.pathname.match(/^\/api\/admin\/payments\/([1-9]\d*)\/([1-9]\d*)\/(refund|verify)$/);
+    const match=url.pathname.match(/^\/api\/admin\/payments\/([1-9]\d*)\/([1-9]\d*)\/(refund|verify|reviewed)$/);
     if(method!=='POST'||!match) throw new RequestError(404,'Не найдено.');
     const [,receipt,id,action]=match;
+    if (action==='reviewed') {
+      const {rowCount}=await database.query(`UPDATE archive_orders SET review_needed=false,changed_at=now()
+        WHERE app=$1 AND receipt=$2 AND order_id=$3 AND review_needed`,[appId,receipt,id]);
+      if (!rowCount) throw new RequestError(409,'Обновите список платежей.');
+      return {message:'Проверка заказа закрыта.'};
+    }
     const {rows:[order]}=await database.query(columns+' AND o.receipt=$2 AND o.order_id=$3',[appId,receipt,id]);
     if(!order || order.state!=='chargeable') throw new RequestError(409,'Обновите список платежей.');
     if(!serviceKey || (action==='refund' && paymentMode!==(order.test?'test':'live')))

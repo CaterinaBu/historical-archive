@@ -1525,6 +1525,7 @@ function selectPayment(id) {
       'Нажатие подтвердит возврат всей суммы через VK. Из купленного баланса будет списано до '+amount(o.clips)+'. Сейчас куплено и не потрачено '+amount(o.paid)+'.')+'</p>'+
       button(o.test?'Подтвердить тестовый возврат':'Вернуть голоса · '+o.votes,'refund-payment',{style:'btn danger',id}):'')+
     (o.state==='chargeable'?button('Проверить статус в VK','verify-payment',{style:'btn secondary',id}):'')+
+    (o.review_needed?button('Закрыть проверку','reviewed-payment',{style:'btn secondary',id}):'')+
     button('К списку','payments',{style:'btn secondary'}));
 }
 function changePayment(id,action) {
@@ -2169,6 +2170,7 @@ const actions = { double:doubleReward,
   'search-payments':()=>payments(modal.querySelector('#order-search').value.trim()),
   'select-payment':selectPayment, 'refund-payment':id=>changePayment(id,'refund'),
   'verify-payment':id=>changePayment(id,'verify'),
+  'reviewed-payment':id=>changePayment(id,'reviewed'),
   'buy-pack':buyPack, 'check-order':checkOrder,
   'order-done':()=>{
     const back=returnPurchase;
