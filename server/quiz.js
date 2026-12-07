@@ -68,7 +68,7 @@ async function progress(connection, playerId, date, daily) {
     yesterdayResult: row.yesterday === null ? null : await yesterdayResult(connection, playerId, date) };
 }
 
-export function createQuiz(database, data, now = () => new Date()) {
+export function createQuiz(database, data, now = () => new Date(), analytics) {
   const bank = createQuizBank(data);
   const daily = createDailyQuiz(data,bank.factValues);
   const readProgress = (connection, playerId, date) => progress(connection, playerId, date, daily);
@@ -224,7 +224,9 @@ export function createQuiz(database, data, now = () => new Date()) {
           await connection.query(`INSERT INTO archive_quiz_rounds (player_id, id, questions, mode, started_day)
             VALUES ($1, $2, $3::jsonb, $4, $5)`, [playerId, id, JSON.stringify(questions),mode,startedDate]);
         }
+        const trackedFirstRound = analytics && await analytics.firstRound(connection,playerId,id);
         return { id, mode, day:asDayNumber(startedDate), person, questions: questions.map(publicQuestion),
+          ...(trackedFirstRound ? {trackedFirstRound:true} : {}),
           progress: await readProgress(connection, playerId, date) };
       });
     },

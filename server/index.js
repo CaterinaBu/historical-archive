@@ -13,6 +13,7 @@ import { openDatabase } from './database.js';
 import { createOrders } from './orders.js';
 import { createLegalAcceptance } from './legal.js';
 import { openDeletionJournal } from './account-deletion.js';
+import { createFirstRoundAnalytics } from './first-round-analytics.js';
 import { createQuiz } from './quiz.js';
 import { RequestError } from './request-error.js';
 import { createVkLaunchVerifier } from './vk-launch.js';
@@ -113,7 +114,11 @@ async function handleApi(request, response, url, quiz, vk) {
     const userId = vk.verify(request.headers.authorization);
     if (!userId) throw new RequestError(401, 'Откройте игру заново из ВКонтакте.');
     if(path.startsWith('/api/admin/')) {
-      if(!vk.verify(request.headers.authorization,900)) throw new RequestError(401,'Откройте игру заново для доступа к платежам.');
+      if(!vk.verify(request.headers.authorization,900)) throw new RequestError(401,'Откройте игру заново для доступа к управлению.');
+      if (request.method === 'GET' && path === '/api/admin/first-round-analytics' && vk.analytics) {
+        if (!vk.admin.allowed(userId)) throw new RequestError(403,'Нет доступа.');
+        return json(response,200,await vk.analytics.report());
+      }
       return json(response,200,await vk.admin.handle(userId,request.method,url));
     }
     const profile = request.headers['x-archive-profile'];
@@ -140,6 +145,7 @@ async function handleApi(request, response, url, quiz, vk) {
     if (loadProgress) return json(response, 200, {
       ...await quiz.progress(player), communitySupport:vk.communitySupport, paymentAdmin:vk.admin.allowed(userId),
       paymentMode:vk.orders.mode(userId), settingsProfile:player, legalDocuments:legal?.documents, deletionEnabled:Boolean(vk.deletion),
+      firstRoundAnalytics:vk.analytics ? await vk.analytics.state(player) : undefined,
     });
   } else {
     player = request.headers.cookie?.match(playerCookie)?.[1];
@@ -153,6 +159,12 @@ async function handleApi(request, response, url, quiz, vk) {
     return json(response, 200, await quiz.progress(id));
   }
   if (!player) throw new RequestError(401, 'Откройте игру, чтобы начать тестовую сессию.');
+  if (vk?.analytics && request.method === 'POST') {
+    if (path === '/api/first-round-analytics/consent')
+      return json(response,200,await vk.analytics.consent(player,(await readJson(request))?.enabled));
+    if (path === '/api/first-round-analytics/event')
+      return json(response,200,await vk.analytics.event(player,(await readJson(request)) ?? {}));
+  }
   if (vk && request.method==='GET' && /^\/api\/orders\/[1-9]\d*$/.test(path))
     return json(response,200,await vk.orders.status(player,path.split('/').pop()));
   const ad=path.match(new RegExp(`^/api/ad/(${uuid})/(reward|interstitial)$`));
@@ -219,9 +231,14 @@ async function serveBrowser(request, response, path, index, vkBridge) {
 
 export async function createArchiveServer(database, now = () => new Date(), vkConfig = {}) {
   const { appId, secret, tunnelHost, serviceKey, publishScore = publishVkScore } = vkConfig;
+  const legal = createLegalAcceptance(database,vkConfig.legalDocuments);
+  if (vkConfig.firstRoundAnalytics && (!legal || !appId || !secret)) {
+    throw new Error('Для аналитики первой партии настройте VK и версии документов.');
+  }
   const vk = appId || secret ? {
     appId,
-    legal: createLegalAcceptance(database,vkConfig.legalDocuments),
+    legal,
+    analytics: vkConfig.firstRoundAnalytics ? createFirstRoundAnalytics(database,now,legal.documents.privacy.version) : null,
     deletion: await openDeletionJournal(database,vkConfig.deletionJournal),
     admin:paymentAdmin(database,vkConfig), orders:createOrders(database,vkConfig), communitySupport:vkConfig.communitySupport===true,
     verify: createVkLaunchVerifier(appId, secret, now),
@@ -235,7 +252,7 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
   const vkBridge = vk ? new URL(import.meta.resolve('@vkontakte/vk-bridge/dist/browser.min.js')) : null;
   let index = html.replace('<body>', vk ? '<body data-progress="database" data-platform="vk">' : '<body data-progress="database">');
   if (vk) index = index.replace('<script type="module"', '<script src="vendor/vk-bridge.js"></script>\n<script type="module"');
-  const quiz = createQuiz(database, createArchiveContent(...sources.map(source => JSON.parse(source))), now);
+  const quiz = createQuiz(database, createArchiveContent(...sources.map(source => JSON.parse(source))), now, vk?.analytics);
 
   return createServer(async (request, response) => {
     try {
@@ -263,6 +280,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const server = await createArchiveServer(database, undefined, {
       appId: process.env.VK_APP_ID, secret: process.env.VK_APP_SECRET, tunnelHost: process.env.VK_TUNNEL_HOST,
       deletionJournal: process.env.VK_DELETION_JOURNAL,
+      firstRoundAnalytics: process.env.VK_FIRST_ROUND_ANALYTICS === 'on',
       legalDocuments: {
         agreementUrl:process.env.VK_AGREEMENT_URL, agreementVersion:process.env.VK_AGREEMENT_VERSION,
         privacyUrl:process.env.VK_PRIVACY_URL, privacyVersion:process.env.VK_PRIVACY_VERSION,

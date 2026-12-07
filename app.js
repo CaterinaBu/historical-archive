@@ -86,6 +86,9 @@ const initialState = (today = moscowDay()) => ({
 let storageKey;
 let handleStorageError;
 let legalDocuments;
+let firstRoundAnalytics;
+let analyticsConsentTask;
+const trackedStages = new Set();
 let deletionEnabled = false;
 let accountDeleted = false;
 let storageFailed = false;
@@ -427,6 +430,10 @@ function promptForAudio() {
   if (state.audioConfigured) return;
   showDialog('first-audio','Настроим звук?',`<p>${label('Выберите, что будет звучать в архиве. Изменить выбор можно в настройках.')}</p>
     <div class="stack compact first-audio-options">${audioCheckbox('music','Музыка',true)}${audioCheckbox('effects','Звуковые эффекты',false)}</div>
+    ${firstRoundAnalytics?.eligible && !firstRoundAnalytics.enabled && !state.started ? `<div class="stack compact">
+      <label class="setting">${label('Разрешаю аналитику первой партии')}<input type="checkbox" name="analytics"></label>
+      <p class="small subtle">${label('Это по желанию. Собираем только этапы прохождения для общей статистики. Отключить можно в настройках.')}</p>
+    </div>` : ''}
     ${button('Продолжить','confirm-audio')}`);
 }
 function earnedFind(id, queue = true) {
@@ -619,6 +626,7 @@ function home() {
     </div>
     <div class="stack">
       ${isPaymentAdmin?button('Платежи','all-payments',{style:'btn secondary'}):''}
+      ${isPaymentAdmin && firstRoundAnalytics?button('Аналитика первой партии','analytics-report',{style:'btn secondary'}):''}
       <h2>Сегодня в архиве</h2>
       ${modeCard('Игра дня',todayResult()?'Готово. Открыть итог':'Одна личность. Одно дело в день','daily','', 'calendar')}
       ${modeCard('Ежедневная зарплата',(databaseProgress?serverDay.first:state.dayNumber===1)?'Со второго календарного дня':
@@ -699,6 +707,7 @@ function start(mode) {
         go('result',{mode:'day',day:round.result.day});
         return;
       }
+      if (round.trackedFirstRound && firstRoundAnalytics?.enabled) firstRoundAnalytics.roundId=round.id;
       session={id:round.id,mode:round.mode,day:round.day,person:round.person,questions:round.questions,index:0,
         attempted:null,wrong:null,feedback:null,hints:{},removed:null};
       go('question');
@@ -1646,6 +1655,70 @@ function patrons() {
 function audioCheckbox(name,title,checked,attribute='name') {
   return `<label class="setting"><span>${label(title)}</span><input type="checkbox" ${attribute}="${name}" ${checked?'checked':''}></label>`;
 }
+async function updateAnalyticsConsent(enabled) {
+  if (!firstRoundAnalytics || analyticsConsentTask) return;
+  const previous = firstRoundAnalytics;
+  analyticsConsentTask = quizProgress.analyticsConsent(enabled)
+    .then(status => {
+      if (accountDeleted) return;
+      firstRoundAnalytics = status;
+      if (!status.enabled) trackedStages.clear();
+      announces(status.enabled ? 'Аналитика первой партии включена.' : 'Аналитика первой партии выключена.');
+    })
+    .catch(() => {
+      if (accountDeleted) return;
+      firstRoundAnalytics = previous;
+      announces('Не удалось сохранить настройку аналитики. Попробуйте снова.');
+    })
+    .finally(() => {
+      analyticsConsentTask = null;
+      const control = app.querySelector('[data-action="analytics-setting"]');
+      if (control && !accountDeleted) {
+        if (!firstRoundAnalytics.enabled && (state.started || !firstRoundAnalytics.eligible)) {
+          control.closest('section').remove();
+        } else {
+          control.disabled = false;
+          control.textContent = firstRoundAnalytics.enabled ? 'Отключить аналитику' : 'Включить аналитику';
+        }
+      }
+    });
+  const control = app.querySelector('[data-action="analytics-setting"]');
+  if (control) control.disabled = true;
+  await analyticsConsentTask;
+}
+async function trackFirstRound(event,roundId) {
+  if (!firstRoundAnalytics || accountDeleted) return;
+  if (analyticsConsentTask) await analyticsConsentTask;
+  if (!firstRoundAnalytics.enabled || accountDeleted) return;
+  if (event === 'results_open' && (roundId !== firstRoundAnalytics.roundId || firstRoundAnalytics.resultsOpened)) return;
+  const key = roundId ? event+':'+roundId : event;
+  if (trackedStages.has(key)) return;
+  trackedStages.add(key);
+  try {await quizProgress.analyticsEvent(event,roundId);} catch {trackedStages.delete(key);}
+}
+async function showAnalyticsReport() {
+  if (!isPaymentAdmin || !firstRoundAnalytics) return;
+  showDialog('analytics-report','Аналитика первой партии','<p role="status">Загружаем статистику…</p>');
+  const current = modal.querySelector('[role="status"]');
+  try {
+    const {days,counts} = await quizProgress.analyticsReport();
+    if (modalKey !== 'analytics-report' || !current.isConnected) return;
+    const stages = [
+      ['Включили аналитику',counts.joined], ['Открыли пролог',counts.prologueOpened],
+      ['Закончили пролог',counts.prologueDone], ['Начали первую партию',counts.roundStarted],
+      ['Ответили хотя бы на один вопрос',counts.firstAnswer], ['Закончили первую партию',counts.finished],
+      ['Открыли итоги',counts.resultsOpened],
+    ];
+    showDialog('analytics-report','Аналитика первой партии',
+      `<p>Последние ${number(days)} дней. Только игроки, разрешившие аналитику.</p>
+      <dl class="stack compact">${stages.map(([title,total])=>
+        `<div class="inline spread"><dt>${label(title)}</dt><dd><strong>${number(total)}</strong></dd></div>`).join('')}</dl>
+      <p class="small subtle">Первая партия прервана у ${number(counts.abandoned)} игроков. Ещё без результата у ${number(counts.unfinished)}.</p>`);
+  } catch (error) {
+    if (modalKey === 'analytics-report' && current.isConnected)
+      current.textContent = error.status ? error.message : 'Не удалось загрузить статистику.';
+  }
+}
 function settings() {
   return `<div class="stack">${heading('Настройки')}
    <section class="surface stack"><h2>Звук</h2>
@@ -1653,7 +1726,11 @@ function settings() {
     ${audioCheckbox('effects','Звуковые эффекты',state.effects,'data-setting')}
     <label class="setting volume"><span>Громкость музыки</span><input type="range" min="0" max="100" value="${state.musicVolume}" data-volume="musicVolume"></label>
     <label class="setting volume"><span>Громкость эффектов</span><input type="range" min="0" max="100" value="${state.effectsVolume}" data-volume="effectsVolume"></label>
-   </section></div>`;
+   </section>${firstRoundAnalytics && (firstRoundAnalytics.enabled || firstRoundAnalytics.eligible && !state.started) ? `
+    <section class="surface stack"><h2>Аналитика первой партии</h2>
+      <p class="small subtle">${label('В общую статистику попадают только этапы первой партии. При отключении записи аналитики удаляются.')}</p>
+      ${button(firstRoundAnalytics.enabled?'Отключить аналитику':'Включить аналитику','analytics-setting',{style:'btn secondary',disabled:Boolean(analyticsConsentTask)})}
+    </section>` : ''}</div>`;
 }
 function confirmAccountDeletion() {
   if (!deletionEnabled) return;
@@ -1757,6 +1834,8 @@ function render(focus = false, scroll = null) {
   const reading=['intro','intro-replay','chapter'].includes(page);
   app.innerHTML=`${top}<main id="main" tabindex="-1" class="frame"><div class="layout${wide?'':' narrow'}${reading?' reading-layout':''}">
      ${showBack?button('Назад','back',{style:'back',icon:'left'}):''}${(pages[page]||home)()}</div></main>${nav}`;
+  if (page === 'intro') void trackFirstRound('prologue_open');
+  if (page === 'result' && getResult()?.roundId) void trackFirstRound('results_open',getResult().roundId);
   syncBanner();
   if (focus) {
     announces('');
@@ -1825,9 +1904,12 @@ const actions = { double:doubleReward,
   'share-vk':()=>shareOption('share'),
   'copy-link':()=>shareOption('copy'),
   'publish-result':publishResult,
+  'analytics-report':showAnalyticsReport,
+  'analytics-setting':()=>updateAnalyticsConsent(!firstRoundAnalytics?.enabled),
   'confirm-delete-player':confirmAccountDeletion, 'delete-player':deleteAccount,
   'confirm-audio':()=>{
     if (modalKey!=='first-audio') return;
+    if (modal.querySelector('[name="analytics"]')?.checked) void updateAnalyticsConsent(true);
     state.music=modal.querySelector('[name="music"]').checked;
     state.effects=modal.querySelector('[name="effects"]').checked;
     state.audioConfigured=true;
@@ -1855,7 +1937,7 @@ const actions = { double:doubleReward,
     announces(correct?tutorialQuestion.feedbackCorrect:tutorialQuestion.feedbackIncorrect);
     app.querySelector('[data-action="intro-next"]')?.focus({preventScroll:true});
   },
-  'intro-end':()=>{state.started=true;earnedFind('01');save();setRoute({page:'home'},true);
+  'intro-end':()=>{state.started=true;void trackFirstRound('prologue_done');earnedFind('01');save();setRoute({page:'home'},true);
     if (redirectAfterTutorial==='day') {redirectAfterTutorial=null;daily();}
     flushNotices();},
   start, daily, salary:()=>{
@@ -1946,6 +2028,7 @@ export async function startArchive(key, onStorageError, initialProgress) {
     const progress = databaseProgress ? initialProgress ?? await quizProgress.load() : null;
     storageKey = progress?.settingsProfile ? `${key}-${progress.settingsProfile}` : key;
     legalDocuments = progress?.legalDocuments;
+    firstRoundAnalytics = progress?.firstRoundAnalytics;
     deletionEnabled = progress?.deletionEnabled === true;
     paymentMode=progress?.paymentMode;
     isPaymentAdmin=progress?.paymentAdmin===true;

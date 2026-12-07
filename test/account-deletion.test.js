@@ -48,6 +48,7 @@ test('deleted profiles stay deleted after restoring a backup and old payment cal
     await database.query('UPDATE archive_players SET earned=40,reputation=15,finds=\'{"01":true}\' WHERE id=$1',[profile]);
     await database.query("INSERT INTO archive_daily_scores (player_id,day,score) VALUES ($1,'2026-12-05',15)",[profile]);
     await database.query("INSERT INTO archive_legal_acceptances (player_id,agreement_version,privacy_version) VALUES ($1,'v1','v1')",[profile]);
+    await database.query("INSERT INTO archive_first_round_analytics (player_id,consented_at,privacy_version) VALUES ($1,now(),'v1')",[profile]);
     await api('quiz/'+randomUUID(),{method:'PUT',profile});
     const paid = await order('17','chargeable');
     assert.ok(paid.response);
@@ -59,7 +60,7 @@ test('deleted profiles stay deleted after restoring a backup and old payment cal
     assert.deepEqual(await api('player',{method:'DELETE',profile}),{deleted:true});
     assert.deepEqual(await api('player',{method:'DELETE',profile}),{deleted:true});
     assert.deepEqual(await readdir(directory),[profile]);
-    for (const table of ['archive_daily_scores','archive_quiz_rounds','archive_shop_operations','archive_legal_acceptances']) {
+    for (const table of ['archive_daily_scores','archive_quiz_rounds','archive_shop_operations','archive_legal_acceptances','archive_first_round_analytics']) {
       assert.equal((await database.query(`SELECT * FROM ${table} WHERE player_id=$1`,[profile])).rows.length,0);
     }
     await api('progress',{profile,status:410});

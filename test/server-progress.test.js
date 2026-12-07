@@ -96,6 +96,75 @@ test('VK progress requires the current documents and records each accepted versi
   }
 });
 
+test('first round analytics needs opt-in and reports only aggregate first attempts to the owner', async () => {
+  const database = await openDatabase({directory:'memory://'});
+  let date = new Date('2026-12-07T09:00:00Z');
+  const appId='54926343', secret='first-round-test';
+  const launchFor = userId => {
+    const params=`vk_app_id=${appId}&vk_ts=${date.getTime()/1000}&vk_user_id=${userId}`;
+    return `Bearer ${params}&sign=${createHmac('sha256',secret).update(params).digest('base64url')}`;
+  };
+  const config={appId,secret,paymentAdminId:'1001',firstRoundAnalytics:true};
+  const versions={agreementVersion:'v1',privacyVersion:'v1'};
+  let server;
+  const send = (user,path,options={}) => api(server,path,{authorization:launchFor(user),...options});
+  const consent = (user,enabled=true) => send(user,'first-round-analytics/consent',{method:'POST',body:{enabled}});
+  const event = (user,event,roundId) => send(user,'first-round-analytics/event',{method:'POST',body:{event,roundId}});
+  const report = async () => (await send('1001','admin/first-round-analytics')).payload.counts;
+  const start = (user,id) => send(user,'quiz/'+id,{method:'PUT'});
+  const finish = async (user,id,round) => {
+    for (let position=0;position<round.questions.length;position++) {
+      await send(user,'quiz/'+id+'/answer',{method:'POST',body:{position,choice:0}});
+    }
+  };
+  try {
+    await assert.rejects(createArchiveServer(database,()=>date,config),/версии документов/);
+    server = await launch(database,()=>date,{...config,legalDocuments:{...versions,
+      agreementUrl:'https://archive.example/terms.pdf',privacyUrl:'https://archive.example/privacy.pdf',
+    }});
+    for (const user of ['1001','1002','1003']) {
+      await send(user,'legal/accept',{method:'POST',body:versions});
+    }
+    await event('1003','prologue_open');
+    assert.equal((await start('1003',randomUUID())).payload.trackedFirstRound,undefined);
+    assert.equal((await consent('1003')).payload.enabled,false);
+    await send('1002','admin/first-round-analytics',{status:403});
+    assert.equal((await report()).joined,0);
+
+    await Promise.all([consent('1001'),consent('1001'),consent('1002')]);
+    await Promise.all([event('1001','prologue_open'),event('1001','prologue_open')]);
+    assert.equal((await report()).prologueOpened,1);
+    await event('1001','prologue_done');
+    const firstId=randomUUID(),secondPlayerFirst=randomUUID();
+    const {payload:first} = await start('1001',firstId);
+    assert.equal(first.trackedFirstRound,true);
+    assert.equal((await start('1001',firstId)).payload.trackedFirstRound,true);
+    await event('1001','results_open',firstId);
+    assert.equal((await report()).resultsOpened,0);
+    await finish('1001',firstId,first);
+    await event('1001','results_open',firstId);
+    await event('1001','results_open',firstId);
+    await start('1002',secondPlayerFirst);
+    await send('1002','quiz/'+secondPlayerFirst,{method:'DELETE'});
+    const retryId=randomUUID();
+    const {payload:retry} = await start('1002',retryId);
+    assert.equal(retry.trackedFirstRound,undefined);
+    await finish('1002',retryId,retry);
+    await event('1002','results_open',retryId);
+    assert.deepEqual(await report(),{joined:2,prologueOpened:2,prologueDone:2,roundStarted:2,
+      firstAnswer:1,finished:1,resultsOpened:1,abandoned:1,unfinished:0});
+    await consent('1001',false);
+    await event('1001','results_open',firstId);
+    assert.equal((await report()).joined,1);
+    date=new Date('2027-01-08T09:00:00Z');
+    assert.equal((await report()).joined,0);
+    assert.equal((await database.query('SELECT * FROM archive_first_round_analytics')).rows.length,0);
+  } finally {
+    await server?.close();
+    await database.close();
+  }
+});
+
 test('ordinary quiz preserves partial progress and credits a completed round once across retries and restarts', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'archive-test-'));
   let date = new Date('2026-11-27T20:59:00Z');
