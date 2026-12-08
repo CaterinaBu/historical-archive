@@ -66,6 +66,8 @@ const roots = [
   ['home','Рабочий стол','archive'], ['collection','Коллекция','cards'], ['story','Сюжет','story'],
   ['ratings','Рейтинги','trophy'], ['shop','Магазин','bag'], ['about','Об игре','info'],
 ];
+const sectionFinds = {ratings:'23',shop:'24',story:'25'};
+const sectionTraining = {collection:'collection',story:'story',ratings:'rankings'};
 const categoryLines = DATA.categoryLines;
 const storyProgress = Object.fromEntries(DATA.categories.map(category=>{
   const line=DATA.story.storylines.find(item=>item.id===categoryLines[category]);
@@ -80,6 +82,7 @@ function moscowDay() {
 const initialState = (today = moscowDay()) => ({
   started:false, tutorial:0, tutorialPractice:{}, tutorialMode:null, trainingCompleted:{},
   collectionTraining:{step:0, restored:0},
+  ratingsTrainingStep:0,
   notificationsPromptAfter:0, notificationsPromptDisabled:false,
   dayNumber:1, calendarDay:today, observedMoscowDay:today, lastSalary:0, salaryJoke:null, pendingYesterday:null,
   earned:0, paid:0, reputation:0, daily:0, playedToday:false, dailyYesterday:null, donations:0, pendingChapters:[], inventory:{exclude:0,retry:0,expert:0},
@@ -183,11 +186,12 @@ function completeTraining(section) {
   else if (trainingSections.every(id => state.trainingCompleted[id])) earnedFind('01');
 }
 
-function finishSectionTraining(section) {
-  if (route.page!==section || state.trainingCompleted[section]) return;
+function finishSectionTraining(page) {
+  const section=sectionTraining[page];
+  if (route.page!==page || state.trainingCompleted[section]) return;
   completeTraining(section);
   save();
-  setRoute({page:section},true);
+  setRoute({page},true);
   flushNotices();
 }
 
@@ -268,7 +272,8 @@ async function refreshAccount() {
         count(state.facts) !== count(progress.facts) || count(state.discovered) !== count(progress.discovered) ||
         Object.keys(hintInfo).some(id => state.inventory[id] !== (progress.inventory[id] ?? 0));
       const wasStarted = state.started;
-      const trainingFinished = !state.trainingCompleted[route.page] && progress.trainingCompleted?.[route.page];
+      const section=sectionTraining[route.page];
+      const trainingFinished=section && !state.trainingCompleted[section] && progress.trainingCompleted?.[section];
       applyDatabaseProgress(progress);
       if (dayChanged || scoreChanged || shopChanged || trainingFinished ||
           (route.page === 'home' && state.started !== wasStarted) ||
@@ -573,8 +578,9 @@ function flushNotices() {
     chapterNotice(state.pendingChapters[0]);
     return;
   }
-  const readingStoryTraining=route.page==='story' && !state.trainingCompleted.story;
-  const index=notices.findIndex(item=>(showDayEntry||!item.salary) && !(readingStoryTraining && item.find==='25'));
+  const section=sectionTraining[route.page];
+  const trainingFind=section && !state.trainingCompleted[section] && sectionFinds[route.page];
+  const index=notices.findIndex(item=>(showDayEntry||!item.salary) && (!trainingFind || item.find!==trainingFind));
   const [item]=index<0?[]:notices.splice(index,1);
   if (item?.find) {
     const record=DATA.finds[item.find];
@@ -1702,20 +1708,67 @@ function rankList(rows) {
       <strong>${label(name ?? (isSelf?'Вы':'Архивист'))}${isSelf&&name?' <span class="small subtle">(вы)</span>':''}</strong><span>${number(score)}</span></div>`).join('')}</div>`;
 }
 
+function dailyRankLists(today, yesterday) {
+  return `<div class="daily-ranks">
+    ${[['Сегодня',today],['Вчера',yesterday]].map(([title,rows])=>
+      `<section class="surface stack compact"><h2>${title}</h2>${rankList(rows)}</section>`).join('')}
+  </div>`;
+}
+
+function friendsRankingButton() {
+  return button('Сравнить с друзьями в VK','vk-friends-ranking',{style:'btn secondary',disabled:!vkLaunch||openingVkLeaderboard});
+}
+
+const ratingsLesson = [
+  [
+    'Добро пожаловать в рейтинги! Здесь у нас своеобразная доска почёта. Даже несколько. Правда, мы не хотели разводить бюрократию с заполнением всяких разрешений, поэтому почти все они анонимные.',
+    'Первый рейтинг — по репутации. Репутация растёт с каждой игрой, её нельзя купить. Поэтому это самый объективный рейтинг.',
+  ],
+  ['Тут же можно посмотреть рейтинг с друзьями. Это единственный не анонимный рейтинг, потому что все юридические нюансы на себя благодушно взял ВКонтакте.'],
+  ['А ещё есть рейтинг по настрою дня. Он показывает, кто лучше всего поработал за день. Можно сравнить рейтинг за вчера и за сегодня.'],
+  ['А ещё у нас есть отдельный рейтинг меценатов Архива. Его можно найти в магазине, потому что места в нём покупаются за скрепки. Но с ним вы ознакомитесь сами.'],
+];
+const exampleRanks = rows => rows.map(([employee,score],i)=>({place:i+1,name:`Сотрудник №${employee}`,score}));
+
+function ratingsTraining() {
+  const step=state.ratingsTrainingStep;
+  const last=step===ratingsLesson.length-1;
+  let example='';
+  if (step===0) example=`<section class="surface stack compact"><h2>Репутация · пример</h2>
+    ${rankList(exampleRanks([[14,184],[27,162],[38,137]]))}</section>`;
+  if (step===1) example=`<div class="stack compact">${friendsRankingButton()}
+    ${vkLaunch?'':'<p class="small subtle">Доступно в приложении ВКонтакте.</p>'}</div>`;
+  if (step===2) example=`<section class="stack compact"><h2>Настрой дня · пример</h2>
+    ${dailyRankLists(exampleRanks([[27,9],[14,7],[38,6]]),exampleRanks([[38,10],[27,8],[14,5]]))}</section>`;
+  return `<div class="stack reading-layout ratings-training">${heading('Рейтинги','',`Обучение · ${step+1} из ${ratingsLesson.length}`)}
+    ${speech({lines:ratingsLesson[step].map(text=>({speaker:'viktor',text}))})}${example}
+    <div class="buttons">
+      ${step>0?button('Предыдущая карточка','ratings-training-prev',{style:'btn secondary',icon:'left'}):''}
+      ${button(last?'К рейтингам':'Следующая карточка','ratings-training-next',{icon:'arrow'})}
+    </div></div>`;
+}
+
+function moveRatingsTraining(direction) {
+  if (route.page!=='ratings' || state.trainingCompleted.rankings) return;
+  const step=state.ratingsTrainingStep+direction;
+  if (step<0) return;
+  if (step===ratingsLesson.length) return finishSectionTraining('ratings');
+  state.ratingsTrainingStep=step;
+  save(false);
+  setRoute(route,true);
+}
+
 function ratings() {
+  if (!state.trainingCompleted.rankings) return ratingsTraining();
   const current=route.tab || 'reputation';
   const controls=tabs([['reputation','Репутация'],['day','Настрой дня']],current,'rating-tab','Рейтинг');
   if (databaseProgress) return `<div class="stack">${sectionHeading('Рейтинги',controls)}
     <p class="small subtle">Рейтинг друзей ведёт ВКонтакте по своим правилам. Общие рейтинги Архива анонимные. Участников обозначают служебные номера и игровые значки.</p>
-    ${vkLaunch && current==='reputation'?button('Сравнить с друзьями в VK','vk-friends-ranking',
-      {style:'btn secondary',disabled:openingVkLeaderboard}):''}
+    ${vkLaunch && current==='reputation'?friendsRankingButton():''}
     <p class="small subtle">${current==='reputation'?'Очки накапливаются без сброса.':'Суточный рейтинг обновляется в 00:00 МСК.'}</p>
     ${standingsError?note('Не удалось загрузить рейтинг','')+button('Повторить','rankings-retry'):
       !standings?'<p role="status">Загрузка рейтинга…</p>':
-      current==='reputation'?`<section class="surface">${rankList(standings.reputation)}</section>`:`<div class="daily-ranks">
-        <section class="surface stack compact"><h2>Сегодня</h2>${rankList(standings.today)}</section>
-        <section class="surface stack compact"><h2>Вчера</h2>${rankList(standings.yesterday)}</section>
-      </div>`}</div>`;
+      current==='reputation'?`<section class="surface">${rankList(standings.reputation)}</section>`:dailyRankLists(standings.today,standings.yesterday)}</div>`;
   return `<div class="stack">${sectionHeading('Рейтинги',controls,'Здесь показаны очки из этого браузера. Общие рейтинги появятся после подключения VK.')}
    <p class="small subtle">${current==='reputation'?'Очки накапливаются без сброса.':'Суточный рейтинг обновляется в 00:00 МСК.'}</p>
    ${current==='reputation'?`<section class="surface">${personalScore(state.reputation)}</section>`:`<div class="daily-ranks">
@@ -2295,10 +2348,11 @@ function openRoot(id, params = {}) {
     pageScroller.scrollTo(0,0);
     return;
   }
-  const find={ratings:'23',shop:'24',story:'25'}[id];
+  const find=sectionFinds[id];
   if (find) {earnedFind(find);save();}
   go(id,params);
-  if (['collection','story'].includes(id) && !state.trainingCompleted[id]) void refreshAccount();
+  const section=sectionTraining[id];
+  if (section && !state.trainingCompleted[section]) void refreshAccount();
   flushNotices();
 }
 app.addEventListener('change', event=>{
@@ -2433,6 +2487,8 @@ const actions = { double:doubleReward,
   'chapter-step':id=>{nextLocal({card:Number(id)});pageScroller.scrollTo(0,0);app.querySelector('#main').focus({preventScroll:true});},
   'chapter-end':finishChapter,
   'chapter-next':advanceChapter,
+  'ratings-training-prev':()=>moveRatingsTraining(-1),
+  'ratings-training-next':()=>moveRatingsTraining(1),
   'rating-tab':id=>nextLocal({tab:id},'rating-tab'),
   'rankings-retry':()=>{void loadRankings();},
   'vk-friends-ranking':()=>{void openVkLeaderboard();},
