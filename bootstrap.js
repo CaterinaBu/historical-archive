@@ -43,7 +43,7 @@ function showLegalDocuments(documents, proceed, message = '') {
   form.className = 'surface stack legal-form';
   const title = document.createElement('h1');
   title.tabIndex = -1;
-  title.textContent = 'Формальности с документами';
+  title.textContent = 'Формальности с\u00a0документами';
   const text = document.createElement('p');
   text.append('Нажимая «Принять и продолжить», вы принимаете ');
   form.append(title,text);

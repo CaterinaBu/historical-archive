@@ -78,7 +78,8 @@ function moscowDay() {
   return Date.UTC(+parts.year,+parts.month-1,+parts.day)/86400000;
 }
 const initialState = (today = moscowDay()) => ({
-  started:false, tutorial:0, tutorialResponse:null, tutorialMode:null, notificationPromptDismissed:false,
+  started:false, tutorial:0, tutorialResponse:null, tutorialMode:null,
+  notificationsPromptAfter:0, notificationsPromptDisabled:false,
   dayNumber:1, calendarDay:today, observedMoscowDay:today, lastSalary:0, salaryJoke:null, pendingYesterday:null,
   earned:0, paid:0, reputation:0, daily:0, playedToday:false, dailyYesterday:null, donations:0, pendingChapters:[], inventory:{exclude:0,retry:0,expert:0},
   discovered:{}, facts:{}, finds:{}, openChapters:{}, readChapters:{}, finaleAvailable:false,
@@ -1263,7 +1264,7 @@ function finishPurchase() {
 }
 function collection() {
   const current=route.tab || 'people';
-  const gallery=`<div class="inline spread"><h2>Архивные находки</h2><span class="ratio">${count(state.finds)}/30</span></div><div class="gallery" aria-label="30 архивных находок">${Object.entries(DATA.finds).map(([id,item])=>
+  const gallery=`<div class="gallery" aria-label="30 архивных находок">${Object.entries(DATA.finds).map(([id,item])=>
     state.finds[id]?`<div class="find-slot"><button type="button" class="find" data-action="find" data-id="${id}" aria-describedby="find-rule-${id}">${photo(id)}<strong>${label(item.title)}</strong></button><span class="find-rule" id="find-rule-${id}" role="tooltip">${label(item.rule)}</span></div>`:
       `<button type="button" class="find" aria-label="Находка ещё не открыта" disabled>?</button>`).join('')}</div>`;
   const categories=`<div class="categories">${DATA.categories.map(category=>{
@@ -1275,7 +1276,10 @@ function collection() {
       ${meter(seen,ids.length,`Обнаружено в категории ${category}`)}</button>`;
   }).join('')}</div>`;
   const controls=tabs([['people','Личности'],['finds','Находки']],current,'collection-tab','Раздел коллекции');
-  return `<div class="stack">${sectionHeading('Коллекция',controls)}
+  const foundCount=count(state.finds);
+  const collectionControls=current==='finds'?`<div class="inline collection-controls">${controls}
+    <span class="ratio" aria-label="Открыто находок: ${foundCount} из 30">${foundCount}/30</span></div>`:controls;
+  return `<div class="stack">${sectionHeading('Коллекция',collectionControls)}
     ${current==='finds'?gallery:categories}</div>`;
 }
 function personCard(id, person) {
@@ -1468,7 +1472,7 @@ async function loadRankings() {
     console.error(error);
   } finally {
     standingsLoading = false;
-    if (['ratings','patrons'].includes(route.page)) render(false);
+    if (['ratings','patrons','settings'].includes(route.page)) render(false);
   }
 }
 
@@ -1480,11 +1484,11 @@ async function changeRankingVisibility() {
     standings = await quizProgress.setRankingVisibility(!standings.hidden);
     announces(standings.hidden ? 'Вы скрыты в общих рейтингах.' : 'Вы снова отображаетесь в общих рейтингах.');
   } catch {
-    showDialog('ranking-visibility-error','Не удалось изменить видимость',
-      '<p>Откройте рейтинги заново, чтобы проверить текущую настройку.</p>'+button('Закрыть','dismiss'));
+    showDialog('ranking-visibility-error','Не удалось изменить участие',
+      '<p>Откройте настройки заново, чтобы проверить текущий выбор.</p>'+button('Закрыть','dismiss'));
   } finally {
     rankingVisibilityPending = false;
-    if (['ratings','patrons'].includes(route.page)) {
+    if (route.page === 'settings') {
       render();
       if (!modal.open) app.querySelector('[data-action="ranking-visibility"]')?.focus({preventScroll:true});
     }
@@ -1503,12 +1507,7 @@ function ratings() {
   const current=route.tab || 'reputation';
   const controls=tabs([['reputation','Репутация'],['day','Настрой дня']],current,'rating-tab','Рейтинг');
   if (databaseProgress) return `<div class="stack">${sectionHeading('Рейтинги',controls)}
-    <div class="surface stack compact">
-      <p class="small">В общих рейтингах видны место, очки, игровой значок и служебный номер профиля. Имя и фото из VK здесь не показываются.</p>
-      ${standings ? `<p class="small subtle">${standings.hidden?'Вы скрыты в общих рейтингах Архива.':'Вы отображаетесь в общих рейтингах Архива.'}</p>
-        ${button(standings.hidden?'Показывать меня':'Скрыть меня','ranking-visibility',
-          {style:'btn secondary',disabled:standingsLoading || standingsError || rankingVisibilityPending})}` : ''}
-    </div>
+    <p class="small subtle">Рейтинг друзей ведёт ВКонтакте по своим правилам. Общие рейтинги Архива анонимные. Участников обозначают служебные номера и игровые значки.</p>
     ${vkLaunch && current==='reputation'?button('Сравнить с друзьями в VK','vk-friends-ranking',
       {style:'btn secondary',disabled:openingVkLeaderboard}):''}
     <p class="small subtle">${current==='reputation'?'Очки накапливаются без сброса.':'Суточный рейтинг обновляется в 00:00 МСК.'}</p>
@@ -1666,7 +1665,8 @@ function fund() {
   return `<div class="stack">${heading('Фонд моральной поддержки архива')}
    <div class="surface stack compact">
     <p>${label('Если хочется поддержать игру без денежного взноса, можно перечислить в фонд скрепки, которые вы заработали в игре. Это ваш способ сказать архиву «Я играю и хочу, чтобы вы продолжали».')}</p>
-    <p>Купленные скрепки фонд не принимает. ${communitySupport?'Денежные взносы принимают отдельно, в':'Новости и контакты — в'} <a href="${e(communityUrl)}" target="_blank" rel="noopener noreferrer">сообществе игры во ВКонтакте</a>.</p>
+    <p>Купленные скрепки фонд не принимает.</p>
+    <p>Также вы можете поддержать проект подпиской на <a href="${e(communityUrl)}" target="_blank" rel="noopener noreferrer">сообщество во ВКонтакте</a>.${communitySupport?' Там же можно отдельно сделать денежный взнос.':''}</p>
    </div>
    <div class="surface stack">
      <div class="stack compact">
@@ -1793,10 +1793,12 @@ async function showAnalyticsReport() {
   }
 }
 const receivesNotifications = () => notificationPreferences?.reminders || notificationPreferences?.news;
+const notificationSnoozeMs = 3 * 24 * 60 * 60 * 1000;
 
 function notificationOffer() {
   if (!notificationPreferences || !state.started || !hasFinishedRound ||
-      receivesNotifications() || state.notificationPromptDismissed) return '';
+      receivesNotifications() || state.notificationsPromptDisabled ||
+      Date.now() < state.notificationsPromptAfter) return '';
   return `<section class="surface stack compact">
     <strong>Уведомления от Архива</strong>
     <p class="small subtle">Можем изредка напоминать об игре и делиться новостями во ВКонтакте.</p>
@@ -1832,9 +1834,10 @@ async function setNotifications(enabled) {
     }
     if (accountDeleted) return;
     notificationPreferences = await quizProgress.notificationConsent('all',enabled);
+    state.notificationsPromptDisabled = !enabled;
+    state.notificationsPromptAfter = 0;
+    save(false);
     if (!enabled) {
-      state.notificationPromptDismissed = true;
-      save(false);
       await sendSocialMethod('VKWebAppDenyNotifications');
     }
     announces(enabled ? 'Уведомления включены.' : 'Уведомления отключены.');
@@ -1951,7 +1954,15 @@ function settings() {
     ${audioCheckbox('effects','Звуковые эффекты',state.effects,'data-setting')}
     <label class="setting volume"><span>Громкость музыки</span><input type="range" min="0" max="100" value="${state.musicVolume}" data-volume="musicVolume"></label>
     <label class="setting volume"><span>Громкость эффектов</span><input type="range" min="0" max="100" value="${state.effectsVolume}" data-volume="effectsVolume"></label>
-   </section>${notificationSettings()}${firstRoundAnalytics && (firstRoundAnalytics.enabled || firstRoundAnalytics.eligible && !state.started) ? `
+   </section>${notificationSettings()}
+   ${databaseProgress ? `<section class="surface stack">
+    <h2>Участие в общих рейтингах</h2>
+    ${standingsError ? button('Обновить настройку','rankings-retry',{style:'btn secondary'}) : standings ?
+      button(standings.hidden?'Участвовать анонимно':'Выйти из общих рейтингов','ranking-visibility',
+        {style:'btn secondary',disabled:standingsLoading || rankingVisibilityPending}) :
+      '<p role="status">Загружаем настройку…</p>'}
+   </section>` : ''}
+   ${firstRoundAnalytics && (firstRoundAnalytics.enabled || firstRoundAnalytics.eligible && !state.started) ? `
     <section class="surface stack"><h2>Аналитика первой партии</h2>
       <p class="small subtle">${label('В общую статистику попадают только этапы первой партии. При отключении записи аналитики удаляются.')}</p>
       ${button(firstRoundAnalytics.enabled?'Отключить аналитику':'Включить аналитику','analytics-setting',{style:'btn secondary',disabled:Boolean(analyticsConsentTask)})}
@@ -1960,7 +1971,7 @@ function settings() {
 function confirmAccountDeletion() {
   if (!deletionEnabled) return;
   showDialog('delete-player','Удалить игровые данные?',`
-    <p>${label('Прогресс, коллекция, скрепки и результаты в рейтингах Архива будут удалены. Восстановить их не получится.')}</p>
+    <p>${label('Прогресс, коллекция, баланс скрепок, вклад в фонд и результаты в рейтингах Архива будут удалены. Восстановить их не получится.')}</p>
     <p class="small subtle">${label('Записи об оплате сохранятся для сверки заказов. Данные в самом VK, включая переписку с сообществом и таблицу друзей, обрабатываются отдельно.')}</p>
     <div class="buttons">${button('Отмена','dismiss',{style:'btn secondary'})}
       ${button('Удалить данные','delete-player',{style:'btn danger'})}</div>`);
@@ -1973,7 +1984,14 @@ async function deleteAccount() {
   try {
     await quizProgress.deletePlayer();
   } catch (error) {
-    showDialog('delete-error','Удаление не подтверждено',`<p>${label(error.status ? error.message : 'Проверьте соединение и повторите действие.')}</p>
+    if ([401,409].includes(error?.status)) {
+      showDialog('delete-reopen','Откройте игру заново',`<p>Для удаления нужен свежий вход из ВКонтакте. Откройте игру по ссылке и подтвердите удаление ещё раз. Если VK вернёт вас в тот же сеанс, закройте игру и запустите её из ВКонтакте снова.</p>
+        <div class="buttons">${button('Закрыть','dismiss',{style:'btn secondary'})}
+          <a class="btn primary" href="${gameVkUrl}" target="_blank" rel="noopener noreferrer">Открыть игру в VK</a>
+        </div>`);
+      return;
+    }
+    showDialog('delete-error','Удаление не подтверждено',`<p>${label(error?.status ? error.message : 'Проверьте соединение и повторите действие.')}</p>
       <div class="buttons">${button('Закрыть','dismiss',{style:'btn secondary'})}
         ${button('Повторить','confirm-delete-player')}</div>`);
     return;
@@ -2133,7 +2151,7 @@ const actions = { double:doubleReward,
   'notification-campaigns':openNotificationCampaigns,
   'enable-notifications':()=>setNotifications(true),
   'disable-notifications':()=>setNotifications(false),
-  'dismiss-notification-offer':()=>{state.notificationPromptDismissed=true;save(false);render();},
+  'dismiss-notification-offer':()=>{state.notificationsPromptAfter=Date.now()+notificationSnoozeMs;save(false);render();},
   'ranking-visibility':changeRankingVisibility,
   'compose-notification':()=>composeNotification(),
   'analytics-setting':()=>updateAnalyticsConsent(!firstRoundAnalytics?.enabled),
@@ -2151,7 +2169,7 @@ const actions = { double:doubleReward,
     closeDialog();
   },
   reputation:()=>openRoot('ratings',{tab:'reputation'}),
-  settings:()=>{go('settings');void refreshAccount();}, intro:id=>{
+  settings:()=>{go('settings');void refreshAccount();void loadRankings();}, intro:id=>{
     if (['normal','day'].includes(id) || !state.tutorial) state.tutorialMode=id || null;
     save(false);
     go('intro');
@@ -2299,8 +2317,11 @@ export async function startArchive(key, onStorageError, initialProgress) {
       if (!vkLaunch || error.name !== 'SecurityError') throw error;
     }
     if (raw) {
-      const {accountChanges:pending,...cached}=JSON.parse(raw);
+      const {accountChanges:pending,notificationPromptDismissed:previousDismissal,...cached}=JSON.parse(raw);
       state = {...state,...cached};
+      if (previousDismissal && cached.notificationsPromptAfter == null) {
+        state.notificationsPromptAfter=Date.now()+notificationSnoozeMs;
+      }
       if (pending && databaseProgress) accountChanges = pending;
     }
     if (progress) {

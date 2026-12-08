@@ -45,13 +45,14 @@ test('deleted profiles stay deleted after restoring a backup and old payment cal
     const {settingsProfile:profile,deletionEnabled} = await api('progress');
     assert.equal(deletionEnabled,true);
     const {settingsProfile:other} = await api('progress',{userId:'1002'});
-    await database.query('UPDATE archive_players SET earned=40,reputation=15,finds=\'{"01":true}\' WHERE id=$1',[profile]);
+    await database.query('UPDATE archive_players SET earned=40,donations=20,reputation=15,finds=\'{"01":true}\' WHERE id=$1',[profile]);
     await database.query("INSERT INTO archive_daily_scores (player_id,day,score) VALUES ($1,'2026-12-05',15)",[profile]);
     await database.query("INSERT INTO archive_legal_acceptances (player_id,agreement_version,privacy_version) VALUES ($1,'v1','v1')",[profile]);
     await database.query("INSERT INTO archive_first_round_analytics (player_id,consented_at,privacy_version) VALUES ($1,now(),'v1')",[profile]);
     await api('quiz/'+randomUUID(),{method:'PUT',profile});
     const paid = await order('17','chargeable');
     assert.ok(paid.response);
+    assert.deepEqual((await api('rankings',{userId:'1002',profile:other})).patrons.map(row=>row.score),[20]);
     const backup = await database.dumpDataDir('none');
 
     await api('player',{method:'DELETE',profile:other,status:409});
@@ -72,6 +73,9 @@ test('deleted profiles stay deleted after restoring a backup and old payment cal
     const fresh = await api('progress');
     assert.notEqual(fresh.settingsProfile,profile);
     assert.equal(fresh.reputation,0);
+    assert.equal(fresh.earned,0);
+    assert.equal(fresh.donations,0);
+    assert.deepEqual((await api('rankings',{userId:'1002',profile:other})).patrons,[]);
     assert.ok((await order('18','chargeable')).response);
     assert.deepEqual(await order('17','refunded'),paid);
     assert.equal((await api('progress',{profile:fresh.settingsProfile})).paid,100);

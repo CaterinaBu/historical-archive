@@ -92,6 +92,7 @@ main:focus{outline:none}
 .title-back{flex:none;background:#ece5d5}
 .compact-head .tabs{justify-self:start;max-width:100%}
 .compact-head .tab{font-size:.9rem;padding-inline:10px}
+.collection-controls{justify-content:space-between}
 .surface{padding:17px;border:1px solid var(--line);border-radius:17px;background:var(--surface)}
 .shop-support{padding-top:16px;margin-top:4px;border-top:1px solid var(--line)}
 .hero{isolation:isolate;position:relative;display:grid;align-items:center;overflow:hidden;min-height:260px;border-radius:22px;padding:24px 19px;background:#263d34;color:#fbf4df;box-shadow:var(--shadow)}
