@@ -183,6 +183,14 @@ function completeTraining(section) {
   else if (trainingSections.every(id => state.trainingCompleted[id])) earnedFind('01');
 }
 
+function finishSectionTraining(section) {
+  if (route.page!==section || state.trainingCompleted[section]) return;
+  completeTraining(section);
+  save();
+  setRoute({page:section},true);
+  flushNotices();
+}
+
 function applyTrainingProgress(completed) {
   Object.assign(state.trainingCompleted,completed);
   if (state.trainingCompleted.prologue) state.started = true;
@@ -260,10 +268,9 @@ async function refreshAccount() {
         count(state.facts) !== count(progress.facts) || count(state.discovered) !== count(progress.discovered) ||
         Object.keys(hintInfo).some(id => state.inventory[id] !== (progress.inventory[id] ?? 0));
       const wasStarted = state.started;
-      const collectionTrainingChanged = route.page==='collection' && !state.trainingCompleted.collection &&
-        progress.trainingCompleted?.collection;
+      const trainingFinished = !state.trainingCompleted[route.page] && progress.trainingCompleted?.[route.page];
       applyDatabaseProgress(progress);
-      if (dayChanged || scoreChanged || shopChanged || collectionTrainingChanged ||
+      if (dayChanged || scoreChanged || shopChanged || trainingFinished ||
           (route.page === 'home' && state.started !== wasStarted) ||
           (route.page === 'collection' && route.tab === 'finds' && count(state.finds) !== previous)) render(false);
       if (['ratings','patrons'].includes(route.page)) void loadRankings();
@@ -566,7 +573,8 @@ function flushNotices() {
     chapterNotice(state.pendingChapters[0]);
     return;
   }
-  const index=notices.findIndex(item=>showDayEntry||!item.salary);
+  const readingStoryTraining=route.page==='story' && !state.trainingCompleted.story;
+  const index=notices.findIndex(item=>(showDayEntry||!item.salary) && !(readingStoryTraining && item.find==='25'));
   const [item]=index<0?[]:notices.splice(index,1);
   if (item?.find) {
     const record=DATA.finds[item.find];
@@ -1417,13 +1425,7 @@ function moveCollectionTraining(direction) {
   if (route.page!=='collection' || state.trainingCompleted.collection || (direction>0 && canPracticeResearch())) return;
   const step=state.collectionTraining.step+direction;
   if (step<0) return;
-  if (step===collectionLesson.cards.length) {
-    completeTraining('collection');
-    save();
-    setRoute({page:'collection'},true);
-    flushNotices();
-    return;
-  }
+  if (step===collectionLesson.cards.length) return finishSectionTraining('collection');
   state.collectionTraining.step=step;
   save(false);
   setRoute({page:'collection'},true);
@@ -1546,7 +1548,17 @@ function buyResearch(kind) {
   earnedFind(kind==='all'?'15':'16');
   completePurchase();
 }
+function storyTraining() {
+  const lines = [
+    {speaker:'zinaida',text:'О, новенький! Слышала, слышала. Может, хоть вы доберётесь до хлама в моей кладовке — сил моих больше нет. Да вы не пужайтесь! У нас тут много всего происходит, но склоки только у меня с Николушкой бывают.'},
+    {speaker:'zinaida',text:'Вы уже могли видеть игровые диалоги. Так вот все они хранятся здесь. Даже рассортированы по историям. Так будет проще понять, что здесь происходит. А происходит… Ох, голова кругом!'},
+  ];
+  return `<div class="stack reading-layout">${heading('Сюжет','','Обучение')}${speech({lines})}
+    <div class="buttons">${button('К сюжетным линиям','story-training-end',{icon:'arrow'})}</div></div>`;
+}
+
 function story() {
+  if (!state.trainingCompleted.story) return storyTraining();
   const open=count(state.openChapters);
   const prologueStatus=state.started?'Пролог · перечитать':state.tutorial?'Пролог · продолжить':'Пролог · начать';
   const finaleStatus=state.finaleRead?'Финал · перечитать':'Финал · готов к чтению';
@@ -2286,7 +2298,7 @@ function openRoot(id, params = {}) {
   const find={ratings:'23',shop:'24',story:'25'}[id];
   if (find) {earnedFind(find);save();}
   go(id,params);
-  if (id==='collection' && !state.trainingCompleted.collection) void refreshAccount();
+  if (['collection','story'].includes(id) && !state.trainingCompleted[id]) void refreshAccount();
   flushNotices();
 }
 app.addEventListener('change', event=>{
@@ -2411,6 +2423,7 @@ const actions = { double:doubleReward,
   research, 'buy-research':buyResearch,
   find:id=>{earnedFind('28');save();showDialog('find',DATA.finds[id].title,
     findDialogContent(id)+button('Закрыть','dismiss',{style:'btn secondary'}));},
+  'story-training-end':()=>finishSectionTraining('story'),
   line:id=>go('line',{id}),
   chapter:id=>go('chapter',{id,card:0}),
   'chapter-preview':id=>chapterPreview(Number(id)),
