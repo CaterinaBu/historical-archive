@@ -7,6 +7,7 @@ import { quizProgress } from './progress-api.js';
 import { describeResult, makeStoryImage } from './publication.js';
 import { audioDefaults, balanceFinds, collectionFinds, localFindIds, trainingSections } from './content/profile-rules.js';
 import { packs, hintInfo, researchProducts } from './content/shop-rules.js';
+import { collectionLesson } from './content/collection-training.js';
 
 const DATA = await loadArchiveContent();
 const app = document.querySelector('#app');
@@ -78,6 +79,7 @@ function moscowDay() {
 }
 const initialState = (today = moscowDay()) => ({
   started:false, tutorial:0, tutorialPractice:{}, tutorialMode:null, trainingCompleted:{},
+  collectionTraining:{step:0, restored:0},
   notificationsPromptAfter:0, notificationsPromptDisabled:false,
   dayNumber:1, calendarDay:today, observedMoscowDay:today, lastSalary:0, salaryJoke:null, pendingYesterday:null,
   earned:0, paid:0, reputation:0, daily:0, playedToday:false, dailyYesterday:null, donations:0, pendingChapters:[], inventory:{exclude:0,retry:0,expert:0},
@@ -216,10 +218,12 @@ async function syncAccount() {
       if (accountChanges.audio[field] === value) delete accountChanges.audio[field];
     }
     if (initialAudio === accountChanges.initialAudio) accountChanges.initialAudio = null;
+    const receivedPass=profile.finds?.['01'] && !state.finds['01'];
     applyAccountFinds(profile.finds,true);
     applyTrainingProgress(profile.trainingCompleted);
     if (initialAudio && revision === audioRevision) applyAccountAudio(profile.audioSettings);
     save(false);
+    if (receivedPass && !isPartyPage(route.page)) flushNotices();
   } catch (error) {
     if (!error.status || error.status >= 500) {
       accountRetry = setTimeout(() => {accountRetry = null;void syncAccount();},3000);
@@ -256,8 +260,10 @@ async function refreshAccount() {
         count(state.facts) !== count(progress.facts) || count(state.discovered) !== count(progress.discovered) ||
         Object.keys(hintInfo).some(id => state.inventory[id] !== (progress.inventory[id] ?? 0));
       const wasStarted = state.started;
+      const collectionTrainingChanged = route.page==='collection' && !state.trainingCompleted.collection &&
+        progress.trainingCompleted?.collection;
       applyDatabaseProgress(progress);
-      if (dayChanged || scoreChanged || shopChanged ||
+      if (dayChanged || scoreChanged || shopChanged || collectionTrainingChanged ||
           (route.page === 'home' && state.started !== wasStarted) ||
           (route.page === 'collection' && route.tab === 'finds' && count(state.finds) !== previous)) render(false);
       if (['ratings','patrons'].includes(route.page)) void loadRankings();
@@ -1354,7 +1360,92 @@ function finishPurchase() {
   render(false);
   flushNotices();
 }
+
+function categoryTile(category, image, seen, restored, total, interactive = true) {
+  const contents = `<span class="tile-icon"><img src="${image}" alt=""></span>
+    <strong>${label(category)}</strong><span class="small">Обнаружено ${seen}/${total} · восстановлено ${restored}/${total}</span>
+    ${meter(seen,total,`Обнаружено в категории ${category}`)}`;
+  return interactive
+    ? `<button type="button" class="tile stack compact" data-action="category" data-id="${e(category)}">${contents}</button>`
+    : `<div class="tile stack compact">${contents}</div>`;
+}
+
+function collectionTrainingProduct() {
+  return {2:'fact',3:'all'}[state.collectionTraining.step];
+}
+
+function canPracticeResearch() {
+  const product=collectionTrainingProduct();
+  const {restored}=state.collectionTraining;
+  return route.page==='collection' && !state.trainingCompleted.collection &&
+    (product==='fact' && restored===0 || product==='all' && restored===1);
+}
+
+function collectionTrainingDossier(person, restored, controls = '') {
+  const facts=person.facts.map(([field,value],index)=>personFact(field,index<restored?value:null)).join('');
+  return dossier(person.id,person.name,person.portrait,restored,person.facts.length,facts,controls);
+}
+
+function collectionTraining() {
+  const {step,restored}=state.collectionTraining;
+  const {category,icon:categoryIcon,cards,houdini,robertHoudin}=collectionLesson;
+  const visibleFacts=step===2?Math.min(restored,1):restored;
+  const canResearch=canPracticeResearch();
+  const active=route.trainingResearch && canResearch;
+  const product=collectionTrainingProduct();
+  const research=active? `<div class="research-controls" role="group" aria-label="Учебное исследование">
+    ${Object.entries(researchProducts).map(([id,item])=>button(id===product?`${item.name} · бесплатно`:item.name,'collection-training-research',{
+      id,style:id===product?'btn gold':'btn secondary',disabled:id!==product,
+    })).join('')}</div>` : canResearch ? button('Исследовать','collection-training-open',{
+      style:'person-research training-target',attrs:'aria-expanded="false"',
+    }) : '';
+  const example=step===0 ? `<div class="categories">${categoryTile(category,categoryIcon,1,1,2,false)}</div>` :
+    step<4 ? `<section class="stack compact" aria-label="Учебная категория «Фокусники»">
+      <h2>${label(category)}</h2>
+      <div class="person-grid">${collectionTrainingDossier(houdini,houdini.facts.length)}
+      ${step>1 ? collectionTrainingDossier(robertHoudin,visibleFacts,research) : ''}</div></section>` : '';
+  return `<div class="stack collection-training">${heading('Коллекция','',`Обучение · ${step+1} из ${cards.length}`)}
+    ${speech({lines:cards[step].map(text=>({speaker:'anna',text}))})}
+    ${example}
+    <div class="buttons">
+      ${step>0?button('Предыдущая карточка','collection-training-prev',{style:'btn secondary',icon:'left'}):''}
+      ${button(step===cards.length-1?'К коллекции':'Следующая карточка','collection-training-next',{icon:'arrow',disabled:canResearch})}
+    </div></div>`;
+}
+
+function moveCollectionTraining(direction) {
+  if (route.page!=='collection' || state.trainingCompleted.collection || (direction>0 && canPracticeResearch())) return;
+  const step=state.collectionTraining.step+direction;
+  if (step<0) return;
+  if (step===collectionLesson.cards.length) {
+    completeTraining('collection');
+    save();
+    setRoute({page:'collection'},true);
+    flushNotices();
+    return;
+  }
+  state.collectionTraining.step=step;
+  save(false);
+  setRoute({page:'collection'},true);
+}
+
+function openCollectionTrainingResearch() {
+  if (!canPracticeResearch()) return;
+  nextLocal({trainingResearch:true});
+  app.querySelector('[data-action="collection-training-research"]:enabled')?.focus();
+}
+
+function applyCollectionTrainingResearch(product) {
+  if (!canPracticeResearch() || !route.trainingResearch || product!==collectionTrainingProduct()) return;
+  state.collectionTraining.restored=product==='fact'?1:collectionLesson.robertHoudin.facts.length;
+  save(false);
+  nextLocal({trainingResearch:false});
+  announces(product==='fact'?'Открыт первый факт.':'Открыты все факты.');
+  app.querySelector('[data-action="collection-training-next"]')?.focus();
+}
+
 function collection() {
+  if (!state.trainingCompleted.collection) return collectionTraining();
   const current=route.tab || 'people';
   const gallery=`<div class="gallery" aria-label="30 архивных находок">${Object.entries(DATA.finds).map(([id,item])=>
     state.finds[id]?`<div class="find-slot"><button type="button" class="find" data-action="find" data-id="${id}" aria-describedby="find-rule-${id}">${photo(id)}<strong>${label(item.title)}</strong></button><span class="find-rule" id="find-rule-${id}" role="tooltip">${label(item.rule)}</span></div>`:
@@ -1363,9 +1454,7 @@ function collection() {
     const ids=Object.entries(DATA.people).filter(([id,p])=>p.category===category);
     const seen=ids.filter(([id])=>state.discovered[id]).length;
     const restored=ids.filter(([id,p])=>isComplete(p)).length;
-    return `<button type="button" class="tile stack compact" data-action="category" data-id="${e(category)}"><span class="tile-icon">${photo(DATA.categoryIcons[category])}</span>
-      <strong>${label(category)}</strong><span class="small">Обнаружено ${seen}/${ids.length} · восстановлено ${restored}/${ids.length}</span>
-      ${meter(seen,ids.length,`Обнаружено в категории ${category}`)}</button>`;
+    return categoryTile(category,DATA.images[DATA.categoryIcons[category]],seen,restored,ids.length);
   }).join('')}</div>`;
   const controls=tabs([['people','Личности'],['finds','Находки']],current,'collection-tab','Раздел коллекции');
   const foundCount=count(state.finds);
@@ -1374,18 +1463,29 @@ function collection() {
   return `<div class="stack">${sectionHeading('Коллекция',collectionControls)}
     ${current==='finds'?gallery:categories}</div>`;
 }
+function personFact(field, value, select = null) {
+  if (value!==null) return `<li class="person-fact"><strong>${label(field)}</strong><span>${label(value)}</span></li>`;
+  const locked=`<strong>${label(field)}</strong><span class="masked-fact"><span class="visually-hidden">Факт закрыт</span>${icon('lock',true)}<span class="mask" aria-hidden="true"></span></span>`;
+  return select
+    ? `<li class="person-fact fact-choice"><button type="button" class="fact-select" data-action="select-fact" data-id="${select.id}" aria-pressed="${select.pressed}">${locked}</button></li>`
+    : `<li class="person-fact">${locked}</li>`;
+}
+function dossier(id, name, portrait, restored, total, facts, controls) {
+  return `<article class="person-card" aria-labelledby="card-${id}">
+    <div class="person-portrait" aria-hidden="true"><img src="${portrait}" loading="lazy" alt=""></div>
+    <div class="person-profile"><h2 id="card-${id}" tabindex="-1">${label(name)}</h2>
+      <p class="small subtle">Факты ${restored}/${total}</p>
+      <ul class="person-facts" id="person-facts-${id}">${facts}</ul>
+      ${controls}
+    </div></article>`;
+}
 function personCard(id, person) {
   const restored=factsRestored(person);
   const complete=isComplete(person);
   const active=route.researchPerson===id&&!complete;
   const facts=person.facts.map(fid=>{
     const fact=DATA.facts[fid];
-    const field=displayField(fact.field);
-    if (state.facts[fid]) return `<li class="person-fact"><strong>${label(field)}</strong><span>${label(fact.value)}</span></li>`;
-    const locked=`<strong>${label(field)}</strong><span class="masked-fact"><span class="visually-hidden">Факт закрыт</span>${icon('lock',true)}<span class="mask" aria-hidden="true"></span></span>`;
-    return active
-      ? `<li class="person-fact fact-choice"><button type="button" class="fact-select" data-action="select-fact" data-id="${fid}" aria-pressed="${route.fact===fid}">${locked}</button></li>`
-      : `<li class="person-fact">${locked}</li>`;
+    return personFact(displayField(fact.field),state.facts[fid]?fact.value:null,active?{id:fid,pressed:route.fact===fid}:null);
   }).join('');
   const controls=Object.entries(researchProducts).map(([key,item])=>{
     const tipId=`research-tip-${id}-${key}`;
@@ -1394,15 +1494,10 @@ function personCard(id, person) {
       id:key,style:'btn secondary',attrs:`aria-describedby="${tipId}"${disabled?' aria-disabled="true"':''}`,
     }));
   }).join('');
-  return `<article class="person-card" aria-labelledby="card-${id}">
-    <div class="person-portrait" aria-hidden="true"><img src="${DATA.images[id]}" loading="lazy" alt=""></div>
-    <div class="person-profile"><h2 id="card-${id}" tabindex="-1">${label(person.name)}</h2>
-      <p class="small subtle">Факты ${restored}/${person.facts.length}</p>
-      <ul class="person-facts" id="person-facts-${id}">${facts}</ul>
-      ${active?`<div class="research-controls" id="research-${id}"><p class="small subtle">${route.fact?'Факт выбран.':'Выберите закрытый факт для справки.'}</p>${controls}
+  const research=active?`<div class="research-controls" id="research-${id}"><p class="small subtle">${route.fact?'Факт выбран.':'Выберите закрытый факт для справки.'}</p>${controls}
         ${button('Закрыть исследование','toggle-research',{id,style:'person-research',attrs:'aria-expanded="true"'})}</div>`:
-        complete?'':button('Исследование','toggle-research',{id,style:'person-research',attrs:`aria-label="Исследование: ${e(person.name)}" aria-expanded="false"`})}
-    </div></article>`;
+        complete?'':button('Исследование','toggle-research',{id,style:'person-research',attrs:`aria-label="Исследование: ${e(person.name)}" aria-expanded="false"`});
+  return dossier(id,person.name,DATA.images[id],restored,person.facts.length,facts,research);
 }
 function category() {
   const people=Object.entries(DATA.people).filter(([id,p])=>p.category===route.id);
@@ -2191,6 +2286,7 @@ function openRoot(id, params = {}) {
   const find={ratings:'23',shop:'24',story:'25'}[id];
   if (find) {earnedFind(find);save();}
   go(id,params);
+  if (id==='collection' && !state.trainingCompleted.collection) void refreshAccount();
   flushNotices();
 }
 app.addEventListener('change', event=>{
@@ -2295,6 +2391,10 @@ const actions = { double:doubleReward,
   rush:id=>applyHint(id,true),
   prebuy:id=>purchaseDialog(hintInfo[id].name,hintInfo[id].desc,hintInfo[id].before,'buy-hint',id),
   'buy-hint':buyHint,
+  'collection-training-prev':()=>moveCollectionTraining(-1),
+  'collection-training-next':()=>moveCollectionTraining(1),
+  'collection-training-open':openCollectionTrainingResearch,
+  'collection-training-research':applyCollectionTrainingResearch,
   'collection-tab':id=>{nextLocal({tab:id},'collection-tab');if (id==='finds') void refreshAccount();},
   category:id=>go('category',{id}),
   'category-tab':id=>nextLocal({tab:id,researchPerson:null,fact:null},'category-tab'),

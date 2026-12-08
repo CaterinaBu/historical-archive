@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createArchiveContent } from '../content/load.js';
+import { collectionLesson } from '../content/collection-training.js';
 import { dailyQuestionRecords, dailyValuePools, displayField, factValueKeys, filmDetails, filmExclusions, normalize } from '../daily.js';
 import { createQuizBank } from '../questions.js';
 
@@ -115,11 +116,17 @@ test('the original story and asset manifests resolve to the resources used by th
   assert.ok(practice.every(question => question.options.length === 4));
   assert.deepEqual(practice.map(question => question.hint ?? null),[null,null,'exclude','retry','expert']);
   assert.equal(practice[2].options[practice[2].exclude],'1885');
+  assert.ok(!data.categories.includes(collectionLesson.category));
+  for (const person of [collectionLesson.houdini, collectionLesson.robertHoudin]) {
+    assert.equal(person.facts.length, 5);
+    assert.ok(!data.people[person.id]);
+  }
   assert.equal(Object.keys(data.finds).length, 30);
   assert.equal(data.salaryJokes.length, 100);
   await Promise.all([
     ...Object.values(data.images),
     ...Object.values(data.audio).map(asset => asset.src),
+    collectionLesson.icon, collectionLesson.houdini.portrait, collectionLesson.robertHoudin.portrait,
   ].map(path => access(new URL(`../${path}`, import.meta.url))));
 });
 

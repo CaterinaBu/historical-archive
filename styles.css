@@ -247,6 +247,10 @@ dialog::backdrop{background:#202a23a8}
 .research-controls{display:grid;gap:7px;margin-top:auto}
 .research-controls .btn{width:100%;font-size:.83rem;padding-inline:8px;overflow-wrap:anywhere}
 .research-controls [aria-disabled=true]{background:#eae5db;border-color:#d7cdbb;color:#5b5e55;cursor:default}
+.collection-training .person-grid{grid-auto-rows:auto}
+.collection-training .tile:hover{background:var(--surface);border-color:var(--line)}
+.person-research.training-target{background:var(--ochre);border-color:transparent}
+.person-research.training-target:hover{background:#f1d39b}
 .chapter-locked{color:var(--muted);background:#faf6ec}
 .chapter-locked:hover{background:#faf6ec;border-color:var(--line)}
 .daily-ranks .surface{min-width:0}
@@ -285,6 +289,7 @@ dialog::backdrop{background:#202a23a8}
   .nav-wrap{display:none}
   main,#app.has-nav>main{padding-block:27px 32px}
   .person-grid,.chapter-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .collection-training .person-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .check-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:15px}
 }
 @media(max-width:919px){

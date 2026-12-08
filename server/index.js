@@ -30,7 +30,8 @@ const roundIdPattern = new RegExp(`^${uuid}$`);
 const root = new URL('../', import.meta.url);
 const browserFiles = new Set([
   'index.html', 'app.js', 'ads.js', 'bootstrap.js', 'audio.js', 'daily.js', 'questions.js', 'progress-api.js', 'publication.js', 'styles.css',
-  'content/load.js', 'content/finds.js', 'content/profile-rules.js', 'content/shop-rules.js', ...archiveContentPaths,
+  'content/load.js', 'content/finds.js', 'content/profile-rules.js', 'content/shop-rules.js', 'content/collection-training.js',
+  ...archiveContentPaths,
 ]);
 const contentTypes = {
   '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8',
