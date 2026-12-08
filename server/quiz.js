@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { createDailyQuiz, createQuizBank, sample } from '../questions.js';
 import { displayField, scienceKey } from '../daily.js';
-import { audioDefaults, balanceFinds, collectionFinds } from '../content/profile-rules.js';
+import { audioDefaults, balanceFinds, collectionFinds, trainingSections } from '../content/profile-rules.js';
 import { addDailyScore, rankings, yesterdayResult } from './rankings.js';
 import { RequestError } from './request-error.js';
 import { applyShopOperation } from './shop.js';
@@ -11,6 +11,7 @@ const dateFor = now => moscowDate.format(now());
 const asDayNumber = date => Date.parse(`${date}T00:00:00Z`) / 86400000;
 const dateString = day => new Date(day * 86400000).toISOString().slice(0, 10);
 const publicQuestion = ({ text, options }) => ({ text, options });
+const allTraining = JSON.stringify(Object.fromEntries(trainingSections.map(section => [section, true])));
 
 async function lockPlayer(connection, playerId, required = true) {
   const { rows: [player] } = await connection.query(
@@ -52,7 +53,7 @@ async function progress(connection, playerId, date, daily) {
              AND status='finished' OFFSET 1 LIMIT 1) AS "bannerEligible",
            EXISTS(SELECT 1 FROM archive_quiz_rounds WHERE player_id=player.id AND status='finished') AS "hasFinishedRound",
            player.ad_rounds AS "adRounds", player.facts, player.discovered, player.earned, player.paid, player.inventory, player.donations, player.reputation, player.finds,
-           player.audio_settings AS "audioSettings",
+           player.audio_settings AS "audioSettings", player.training_completed AS "trainingCompleted",
            player.last_normal_result AS "lastNormalResult",
            COALESCE(today.score, 0) AS daily, yesterday.score AS yesterday,
            player.first_seen_day = $2::date AS "firstDay",
@@ -119,7 +120,6 @@ export function createQuiz(database, data, now = () => new Date(), analytics) {
           await connection.query('UPDATE archive_players SET first_seen_day = $2 WHERE id = $1', [playerId, date]);
         }
         const awards = [...collectionFinds(data, player), ...balanceFinds(player)];
-        if (Object.keys(player.discovered).length) awards.push('01');
         if (!player.finds['10']) {
           const { rows: [row] } = await connection.query(`SELECT EXISTS (
             SELECT 1 FROM archive_quiz_rounds AS round,
@@ -186,15 +186,19 @@ export function createQuiz(database, data, now = () => new Date(), analytics) {
         return { ...receipt, progress:await readProgress(connection,playerId,dateFor(now)) };
       });
     },
-    async updateProfile(playerId, { finds, audio, initialAudio }) {
+    async updateProfile(playerId, { finds, audio, initialAudio, training }) {
       const { rows: [profile] } = await database.query(`UPDATE archive_players
-        SET finds = finds || $2::jsonb,
+        SET finds = finds || $2::jsonb || CASE
+              WHEN (training_completed || $6::jsonb) @> $7::jsonb THEN '{"01":true}'::jsonb
+              ELSE '{}'::jsonb END,
+            training_completed = training_completed || $6::jsonb,
             audio_settings = CASE
               WHEN $3::jsonb = '{}'::jsonb AND $4::jsonb IS NULL THEN audio_settings
               ELSE COALESCE(audio_settings, $4::jsonb, $5::jsonb) || $3::jsonb
             END
-        WHERE id = $1 RETURNING finds, audio_settings AS "audioSettings"`,
-      [playerId, JSON.stringify(finds), JSON.stringify(audio), initialAudio && JSON.stringify(initialAudio), JSON.stringify(audioDefaults)]);
+        WHERE id = $1 RETURNING finds, audio_settings AS "audioSettings", training_completed AS "trainingCompleted"`,
+      [playerId, JSON.stringify(finds), JSON.stringify(audio), initialAudio && JSON.stringify(initialAudio),
+        JSON.stringify(audioDefaults), JSON.stringify(training), allTraining]);
       if (!profile) throw new RequestError(401, 'Тестовая сессия закончилась. Откройте игру заново.');
       return profile;
     },
@@ -268,7 +272,7 @@ export function createQuiz(database, data, now = () => new Date(), analytics) {
           round.retry_attempts[position] = { choice,newPerson };
           await connection.query('UPDATE archive_quiz_rounds SET retry_attempts = $3::jsonb WHERE player_id = $1 AND id = $2',
             [playerId,id,JSON.stringify(round.retry_attempts)]);
-          await connection.query(`UPDATE archive_players SET discovered = $2::jsonb, finds = finds || '{"01":true,"10":true}'::jsonb
+          await connection.query(`UPDATE archive_players SET discovered = $2::jsonb, finds = finds || '{"10":true}'::jsonb
             WHERE id = $1`, [playerId,JSON.stringify(player.discovered)]);
           return { retryAttempt:true, progress:await readProgress(connection,playerId,date) };
         }
@@ -305,7 +309,7 @@ export function createQuiz(database, data, now = () => new Date(), analytics) {
           await connection.query('UPDATE archive_players SET ad_rounds=LEAST(3,ad_rounds+1) WHERE id=$1',[playerId]);
           await addDailyScore(connection, player, date, score);
         }
-        const awards = ['01', ...collectionFinds(data, player, question.person),
+        const awards = [...collectionFinds(data, player, question.person),
           ...balanceFinds({ earned: player.earned + reward, reputation: player.reputation + score })];
         if (!correct) awards.push(isDay ? '27' : '10');
         if (correct && hints.retry && !retry) awards.push('20');

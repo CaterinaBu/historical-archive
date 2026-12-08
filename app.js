@@ -5,7 +5,7 @@ import { displayField } from './daily.js';
 import { createDailyQuiz, createQuizBank, sample } from './questions.js';
 import { quizProgress } from './progress-api.js';
 import { describeResult, makeStoryImage } from './publication.js';
-import { audioDefaults, balanceFinds, collectionFinds, localFindIds } from './content/profile-rules.js';
+import { audioDefaults, balanceFinds, collectionFinds, localFindIds, trainingSections } from './content/profile-rules.js';
 import { packs, hintInfo, researchProducts } from './content/shop-rules.js';
 
 const DATA = await loadArchiveContent();
@@ -57,8 +57,7 @@ const sectionHeading = (title, controls, description = '', backLabel = '') => `<
   ${controls}${description ? `<p>${label(description)}</p>` : ''}</div>`;
 const meter = (value, max, title) => `<progress class="meter" value="${value}" max="${max || 1}" aria-label="${e(title)}"></progress>`;
 const note = (title, body, style = 'note') => `<div class="${style} stack compact"><strong>${label(title)}</strong>${body ? `<p>${label(body)}</p>` : ''}</div>`;
-const tutorialQuestion = DATA.story.prologue.tutorial.questionContent;
-const tutorialStep = DATA.story.prologue.cards.length - 1;
+const trainingCards = DATA.story.prologue.cards;
 const quizBank = createQuizBank(DATA);
 const dailyQuiz = createDailyQuiz(DATA,quizBank.factValues);
 const dailyPerson=()=>databaseProgress?serverDay.person:dailyQuiz.person(state.calendarDay);
@@ -78,7 +77,7 @@ function moscowDay() {
   return Date.UTC(+parts.year,+parts.month-1,+parts.day)/86400000;
 }
 const initialState = (today = moscowDay()) => ({
-  started:false, tutorial:0, tutorialResponse:null, tutorialMode:null,
+  started:false, tutorial:0, tutorialPractice:{}, tutorialMode:null, trainingCompleted:{},
   notificationsPromptAfter:0, notificationsPromptDisabled:false,
   dayNumber:1, calendarDay:today, observedMoscowDay:today, lastSalary:0, salaryJoke:null, pendingYesterday:null,
   earned:0, paid:0, reputation:0, daily:0, playedToday:false, dailyYesterday:null, donations:0, pendingChapters:[], inventory:{exclude:0,retry:0,expert:0},
@@ -98,7 +97,7 @@ let deletionEnabled = false;
 let accountDeleted = false;
 let storageFailed = false;
 let state;
-let accountChanges = { finds:{}, audio:{}, initialAudio:null };
+let accountChanges = { finds:{}, audio:{}, initialAudio:null, training:{} };
 let accountWriting = false;
 let accountReading = false;
 let accountRetry;
@@ -175,6 +174,18 @@ function applyAccountFinds(finds, notify = false) {
   }
 }
 
+function completeTraining(section) {
+  if (state.trainingCompleted[section]) return;
+  state.trainingCompleted[section] = true;
+  if (databaseProgress) accountChanges.training[section] = true;
+  else if (trainingSections.every(id => state.trainingCompleted[id])) earnedFind('01');
+}
+
+function applyTrainingProgress(completed) {
+  Object.assign(state.trainingCompleted,completed);
+  if (state.trainingCompleted.prologue) state.started = true;
+}
+
 function applyAccountAudio(audio) {
   if (!audio) return;
   Object.assign(state,audio,accountChanges.audio,{audioConfigured:true});
@@ -191,19 +202,22 @@ function applyAccountAudio(audio) {
 async function syncAccount() {
   if (accountDeleted || accountWriting || accountRetry) return;
   const finds = Object.keys(accountChanges.finds);
+  const training = Object.keys(accountChanges.training);
   const audio = {...accountChanges.audio};
   const {initialAudio} = accountChanges;
-  if (!finds.length && !Object.keys(audio).length && !initialAudio) return;
+  if (!finds.length && !training.length && !Object.keys(audio).length && !initialAudio) return;
   accountWriting = true;
   const revision = audioRevision;
   try {
-    const profile = await quizProgress.saveProfile({finds,audio,initialAudio});
+    const profile = await quizProgress.saveProfile({finds,audio,initialAudio,training});
     finds.forEach(id => delete accountChanges.finds[id]);
+    training.forEach(id => delete accountChanges.training[id]);
     for (const [field,value] of Object.entries(audio)) {
       if (accountChanges.audio[field] === value) delete accountChanges.audio[field];
     }
     if (initialAudio === accountChanges.initialAudio) accountChanges.initialAudio = null;
-    applyAccountFinds(profile.finds);
+    applyAccountFinds(profile.finds,true);
+    applyTrainingProgress(profile.trainingCompleted);
     if (initialAudio && revision === audioRevision) applyAccountAudio(profile.audioSettings);
     save(false);
   } catch (error) {
@@ -241,8 +255,10 @@ async function refreshAccount() {
       const shopChanged = state.paid !== progress.paid || state.donations !== progress.donations ||
         count(state.facts) !== count(progress.facts) || count(state.discovered) !== count(progress.discovered) ||
         Object.keys(hintInfo).some(id => state.inventory[id] !== (progress.inventory[id] ?? 0));
+      const wasStarted = state.started;
       applyDatabaseProgress(progress);
       if (dayChanged || scoreChanged || shopChanged ||
+          (route.page === 'home' && state.started !== wasStarted) ||
           (route.page === 'collection' && route.tab === 'finds' && count(state.finds) !== previous)) render(false);
       if (['ratings','patrons'].includes(route.page)) void loadRankings();
       flushNotices();
@@ -269,6 +285,7 @@ function applyDatabaseProgress(progress, notifyFinds = false) {
   if (progress.dailyResult) state.dayResults[calendarDay] = progress.dailyResult;
   state.finaleAvailable=count(state.facts)===count(DATA.facts);
   applyAccountFinds(progress.finds,notifyFinds);
+  applyTrainingProgress(progress.trainingCompleted);
 }
 
 const money = () => state.earned+state.paid;
@@ -699,41 +716,116 @@ function speech(card) {
     </div></div>`;
   }).join('')}</div>`;
 }
-function intro() {
-  const replay=route.page==='intro-replay';
-  const step=replay?route.step:state.tutorial;
-  const prev=button('Предыдущая карточка','intro-prev',{style:'btn secondary',icon:'left'});
-  if (step===tutorialStep) {
-    const prior=replay?route.response:state.tutorialResponse;
-    const correct=prior===tutorialQuestion.correctOptionIndex;
-    return `<div class="stack">${heading(tutorialQuestion.question,replay?'Пробный вопрос. Ответ не влияет на прогресс.':'Пробный вопрос. Основной архив пока не меняется.','Пролог · обучение')}
-    <div class="options">${tutorialQuestion.options.map((value,index)=>button(value,'training-answer',{id:index,style:`option${prior===index ? correct?' correct':' wrong':''}`,disabled:prior!==null})).join('')}</div>
-    ${prior!==null?speech({lines:[{speaker:'elena',text:correct?tutorialQuestion.feedbackCorrect:tutorialQuestion.feedbackIncorrect}]}):''}
-    <div class="buttons">${prev}${prior!==null?button('Продолжить','intro-next'):''}</div></div>`;
-  }
-  const cards=DATA.story.prologue.cards;
-  const end=step===cards.length;
-  const card=cards[end?step-1:step];
-  const instructions = end ? `<section class="surface stack compact">
-    ${note('Обычная партия','Десять вопросов с четырьмя вариантами. Верный ответ восстанавливает факт. За каждый верный ответ в завершённой партии начислят 10 скрепок и одно очко репутации и настроя дня.')}
-    ${note('Подсказки','Купите заранее в магазине или прямо в вопросе. Метод исключения убирает один неверный вариант, Мнение эксперта показывает верный, а Право на ошибку даёт вторую попытку.')}
-    ${note('Игра дня','Все вопросы про одну личность. Подсказок нет. За завершение получите ещё 50 скрепок. Новое дело открывается в 00:00 МСК.')}
-    ${note('Коллекция и сюжет','Карточки и факты собираются в коллекции. Восстанавливайте досье, чтобы открывать главы. Архивные находки тоже хранятся в коллекции.')}
-    </section>` : '';
-  const finishLabel = state.tutorialMode==='day' ? 'К Игре дня' : state.tutorialMode==='normal' ? 'Начать партию' : 'К рабочему столу';
-  return `<div class="stack">${heading(card.title,'',`Пролог · ${card.number} из ${cards.length}`)}${speech(card)}
-  ${instructions}
-  <div class="buttons">${step>0?prev:''}
-  ${button(end?(replay?'Вернуться к сюжету':finishLabel):step===tutorialStep-1?'К пробному вопросу':'Следующая карточка',end?(replay?'back':'intro-end'):'intro-next',{icon:'arrow'})}</div></div>`;
+function introStep() {
+  return route.page==='intro-replay' ? route.step : state.tutorial;
 }
+
+function practiceFor(card) {
+  const practice = route.page==='intro-replay' ? route.practice : state.tutorialPractice;
+  return practice?.[card.id] ?? {answer:null, firstError:null, hintApplied:false};
+}
+
+function savePractice(card, patch) {
+  const response = {...practiceFor(card),...patch};
+  if (route.page==='intro-replay') nextLocal({practice:{...route.practice,[card.id]:response}});
+  else {
+    state.tutorialPractice[card.id]=response;
+    save(false);
+    render(false);
+  }
+}
+
+function trainingOptions(card, previous) {
+  const {question} = card;
+  const {answer, firstError, hintApplied} = practiceFor(card);
+  const needsHint = question.hint && !hintApplied;
+  const options = question.options.map((option,index)=>{
+    if (hintApplied && index===question.exclude) return '';
+    const correct = index===question.right && (answer===index || hintApplied && question.hint==='expert');
+    const wrong = firstError===index || answer===index && !correct;
+    return button(option,'training-answer',{
+      id:index,
+      style:`option${correct?' correct':wrong?' wrong':''}`,
+      disabled:needsHint || answer!==null || firstError===index,
+      attrs:correct && answer===null ? `aria-label="${e(option)}. Мнение эксперта: верный ответ."` : '',
+    });
+  }).join('');
+  const feedback = answer===null ? '' : answer===question.right ? question.feedbackCorrect : question.feedbackIncorrect;
+  return `<div class="options">${options}</div>
+    ${needsHint ? button('Подсказки','training-hints',{style:'btn gold',icon:'info'}) : ''}
+    ${firstError!==null && answer===null ? note('Есть вторая попытка','Выберите другой ответ.','feedback bad') : ''}
+    ${feedback ? speech({lines:[{speaker:question.speaker,text:feedback}]}) : ''}
+    <div class="buttons">${previous}${answer!==null?button('Продолжить','intro-next'):''}</div>`;
+}
+
+function intro() {
+  const step=introStep();
+  const card=trainingCards[step];
+  const previous=step>0?button('Предыдущая карточка','intro-prev',{style:'btn secondary',icon:'left'}):'';
+  if (card.question) return `<div class="stack">
+    ${heading(card.question.text,'','Пролог · обучение')}${trainingOptions(card,previous)}
+  </div>`;
+  const replay=route.page==='intro-replay';
+  const end=step===trainingCards.length-1;
+  const finishLabel=state.tutorialMode==='day'?'К Игре дня':state.tutorialMode==='normal'?'Начать партию':'К рабочему столу';
+  const nextLabel=trainingCards[step+1]?.question?'К вопросу':'Следующая карточка';
+  return `<div class="stack">${heading(card.title,'',`Пролог · ${card.number} из ${trainingCards.length}`)}${speech(card)}
+    <div class="buttons">${previous}
+    ${button(end?(replay?'Вернуться к сюжету':finishLabel):nextLabel,end?(replay?'back':'intro-end'):'intro-next',{icon:'arrow'})}</div></div>`;
+}
+
 function moveIntro(direction) {
+  const step=introStep();
+  const card=trainingCards[step];
+  if (!trainingCards[step+direction] || (direction>0 && card.question && practiceFor(card).answer===null)) return;
   if (route.page==='intro-replay') {
-    setRoute({...route,step:route.step+direction},true);
+    setRoute({...route,step:step+direction},true);
     return;
   }
-  state.tutorial+=direction;
-  save();
+  state.tutorial=step+direction;
+  save(false);
   render(true);
+}
+
+function openTrainingHints() {
+  const card=trainingCards[introStep()];
+  const hint=card?.question?.hint;
+  if (!hint || practiceFor(card).hintApplied) return;
+  showDialog('training-hints','Подсказки',Object.entries(hintInfo).map(([id,item])=>
+    `<div class="surface stack compact"><strong>${label(item.name)}</strong>
+    <p class="small subtle">${label(item.desc)}</p>
+    ${button(id===hint?'Применить бесплатно':'Пока недоступно','training-hint',
+      {id,disabled:id!==hint,style:id===hint?'btn primary':'btn secondary'})}</div>`
+  ).join(''));
+}
+
+function applyTrainingHint(id) {
+  const card=trainingCards[introStep()];
+  if (modalKey!=='training-hints' || card?.question?.hint!==id || practiceFor(card).hintApplied) return;
+  closeDialog(false);
+  savePractice(card,{hintApplied:true});
+  app.querySelector('[data-action="training-answer"]:enabled')?.focus({preventScroll:true});
+}
+
+function answerTraining(id) {
+  const card=trainingCards[introStep()];
+  const question=card?.question;
+  if (!question) return;
+  const {answer,firstError,hintApplied}=practiceFor(card);
+  const choice=Number(id);
+  if (!Number.isInteger(choice) || choice<0 || choice>=question.options.length || answer!==null ||
+      question.hint && !hintApplied || choice===question.exclude || choice===firstError) return;
+  const correct=choice===question.right;
+  sound.play(correct?'correct':'incorrect');
+  if (!correct && question.hint==='retry' && firstError===null) {
+    savePractice(card,{firstError:choice});
+    announces('Есть вторая попытка. Выберите другой ответ.');
+    app.querySelector('[data-action="training-answer"]:enabled')?.focus({preventScroll:true});
+    return;
+  }
+  savePractice(card,{answer:choice});
+  announces(correct?question.feedbackCorrect:question.feedbackIncorrect);
+  app.querySelector('[data-action="intro-next"]')?.focus({preventScroll:true});
 }
 function start(mode) {
   syncMoscowDay(true);
@@ -2175,27 +2267,13 @@ const actions = { double:doubleReward,
     go('intro');
   },
   'intro-prev':()=>moveIntro(-1), 'intro-next':()=>moveIntro(1),
-  'training-answer':id=>{
-    const replay=route.page==='intro-replay';
-    if ((replay?route.response:state.tutorialResponse)!==null) return;
-    const response=Number(id);
-    if (replay) nextLocal({response});
-    else {
-      state.tutorialResponse=response;
-      save();
-      render(false);
-    }
-    const correct=response===tutorialQuestion.correctOptionIndex;
-    sound.play(correct?'correct':'incorrect');
-    announces(correct?tutorialQuestion.feedbackCorrect:tutorialQuestion.feedbackIncorrect);
-    app.querySelector('[data-action="intro-next"]')?.focus({preventScroll:true});
-  },
+  'training-answer':answerTraining, 'training-hints':openTrainingHints, 'training-hint':applyTrainingHint,
   'intro-end':()=>{
     const mode=state.tutorialMode;
     state.tutorialMode=null;
     state.started=true;
     void trackFirstRound('prologue_done');
-    earnedFind('01');
+    completeTraining('prologue');
     save();
     setRoute({page:'home'},true);
     if (mode==='day') return daily();
@@ -2237,7 +2315,7 @@ const actions = { double:doubleReward,
   chapter:id=>go('chapter',{id,card:0}),
   'chapter-preview':id=>chapterPreview(Number(id)),
   'chapter-preview-done':()=>{markChapterRead(state.pendingChapters[0]);closeDialog();},
-  'read-prologue':()=>go('intro-replay',{step:0,response:null}),
+  'read-prologue':()=>go('intro-replay',{step:0,practice:{}}),
   finale:()=>go('chapter',{id:'finale',card:0}),
   'chapter-step':id=>{nextLocal({card:Number(id)});pageScroller.scrollTo(0,0);app.querySelector('#main').focus({preventScroll:true});},
   'chapter-end':finishChapter,
@@ -2317,12 +2395,18 @@ export async function startArchive(key, onStorageError, initialProgress) {
       if (!vkLaunch || error.name !== 'SecurityError') throw error;
     }
     if (raw) {
-      const {accountChanges:pending,notificationPromptDismissed:previousDismissal,...cached}=JSON.parse(raw);
+      const {accountChanges:pending,notificationPromptDismissed:previousDismissal,tutorialResponse:previousAnswer,...cached}=JSON.parse(raw);
       state = {...state,...cached};
       if (previousDismissal && cached.notificationsPromptAfter == null) {
         state.notificationsPromptAfter=Date.now()+notificationSnoozeMs;
       }
-      if (pending && databaseProgress) accountChanges = pending;
+      const firstQuestion=trainingCards.find(card=>card.question);
+      if (Number.isInteger(previousAnswer) && firstQuestion?.question.options[previousAnswer] !== undefined &&
+          !state.tutorialPractice[firstQuestion.id]) {
+        state.tutorialPractice[firstQuestion.id]={answer:previousAnswer,firstError:null,hintApplied:false};
+      }
+      state.tutorial=Math.max(0,Math.min(trainingCards.length-1,state.tutorial));
+      if (pending && databaseProgress) accountChanges = {...accountChanges,...pending};
     }
     if (progress) {
       for (const id of Object.keys(state.finds)) {
@@ -2334,7 +2418,10 @@ export async function startArchive(key, onStorageError, initialProgress) {
       }
       applyDatabaseProgress(progress);
       applyAccountAudio(progress.audioSettings);
-      if (state.finds['01'] || (vkLaunch && count(state.discovered))) state.started = true;
+      if (state.finds['01'] || (vkLaunch && count(state.discovered))) {
+        state.started = true;
+        completeTraining('prologue');
+      }
     }
     Object.keys(storyProgress).forEach(lineId => syncChapters(lineId));
     save();

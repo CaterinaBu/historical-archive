@@ -7,7 +7,7 @@ import { extname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { archiveContentPaths, createArchiveContent } from '../content/load.js';
-import { audioDefaults, localFindIds } from '../content/profile-rules.js';
+import { audioDefaults, localFindIds, trainingSections } from '../content/profile-rules.js';
 import { hintInfo, researchProducts } from '../content/shop-rules.js';
 import { openDatabase } from './database.js';
 import { createOrders } from './orders.js';
@@ -84,12 +84,17 @@ function validAudio(audio, full = false) {
 async function readProfile(request) {
   const payload = await readJson(request);
   if (!isRecord(payload)) throw new RequestError(400, 'Неверные данные профиля.');
-  const { finds = [], audio = {}, initialAudio = null } = payload;
-  if (!Array.isArray(finds) || finds.length > localFindIds.size || !finds.every(id => localFindIds.has(id)) ||
-      !validAudio(audio) || (initialAudio !== null && !validAudio(initialAudio, true))) {
-    throw new RequestError(400, 'Неверные данные находок или звука.');
+  const { finds = [], audio = {}, initialAudio = null, training = [] } = payload;
+  if (!Array.isArray(finds) || finds.length > localFindIds.size + 1 ||
+      !finds.every(id => localFindIds.has(id) || id === '01') ||
+      !validAudio(audio) || (initialAudio !== null && !validAudio(initialAudio, true)) ||
+      !Array.isArray(training) || training.length > trainingSections.length ||
+      !training.every(section => trainingSections.includes(section))) {
+    throw new RequestError(400, 'Неверные данные находок, обучения или звука.');
   }
-  return { finds: Object.fromEntries(finds.map(id => [id, true])), audio, initialAudio };
+  // An older open client may still send the pass as a find. Only training completion can award it.
+  return { finds: Object.fromEntries(finds.filter(id => id !== '01').map(id => [id, true])), audio, initialAudio,
+    training: Object.fromEntries(training.map(section => [section, true])) };
 }
 
 async function readShopCommand(request) {

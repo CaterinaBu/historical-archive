@@ -108,7 +108,13 @@ test('the original story and asset manifests resolve to the resources used by th
     assert.equal(line.chapters.length, 30);
     assert.ok(Object.values(data.categoryLines).includes(line.id));
   }
-  assert.equal(data.story.prologue.tutorial.questionContent.options.length, 4);
+  assert.equal(data.story.prologue.cards.length,14);
+  const practice = data.story.prologue.cards.flatMap(card => card.question ? [card.question] : []);
+  assert.deepEqual(practice.map(question => question.options[question.right]),
+    ['Гарри Гудини','Будапешт','1874','Эрик Вайс','Гарри Гудини']);
+  assert.ok(practice.every(question => question.options.length === 4));
+  assert.deepEqual(practice.map(question => question.hint ?? null),[null,null,'exclude','retry','expert']);
+  assert.equal(practice[2].options[practice[2].exclude],'1885');
   assert.equal(Object.keys(data.finds).length, 30);
   assert.equal(data.salaryJokes.length, 100);
   await Promise.all([

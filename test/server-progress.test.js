@@ -221,7 +221,7 @@ test('ordinary quiz preserves partial progress and credits a completed round onc
 
     const audioSettings = { music: false, effects: true, musicVolume: 34, effectsVolume: 57 };
     await api(server, 'profile', { method: 'PATCH', cookie, body: { finds: ['25'], initialAudio: audioSettings } });
-    await database.query("UPDATE archive_players SET finds = finds - '01' - '10' WHERE id = $1", [cookie.split('=')[1]]);
+    await database.query("UPDATE archive_players SET finds = finds - '10' WHERE id = $1", [cookie.split('=')[1]]);
 
     await server.close();
     server = null;
@@ -237,7 +237,8 @@ test('ordinary quiz preserves partial progress and credits a completed round onc
     assert.equal(restored.daily, 0);
     assert.equal(restored.yesterday, 10);
     assert.deepEqual(restored.lastNormalResult, firstReply.payload.result);
-    assert.ok(['01', '10', '25'].every(id => restored.finds[id]));
+    assert.ok(['10', '25'].every(id => restored.finds[id]));
+    assert.equal(restored.finds['01'],undefined);
     assert.deepEqual(restored.audioSettings, audioSettings);
     const { payload: other } = await api(server, 'progress', { cookie: secondPlayer.cookie });
     assert.deepEqual(other.facts, {});
@@ -300,6 +301,13 @@ test('VK launch data identifies an account across sessions and rejects a differe
     const initialAudio = { music: false, effects: true, musicVolume: 35, effectsVolume: 8 };
     const profile = (body, launch = launchA, status = 200) => api(server, 'profile', { method: 'PATCH', body, ...launch, status });
     await profile({ finds: ['25'], initialAudio });
+    await profile({ finds: ['01'], training:['prologue'] });
+    const { payload: afterTraining } = await api(server,'progress',launchB);
+    assert.deepEqual(afterTraining.trainingCompleted,{prologue:true});
+    assert.equal(afterTraining.finds['01'],undefined);
+    assert.equal(afterTraining.earned,0);
+    assert.equal(afterTraining.reputation,0);
+    await profile({ training:['unknown'] },launchA,400);
     await profile({ finds: ['10'], audio: { musicVolume: 101 } }, launchA, 400);
     await profile({ finds: ['10'] }, launchA, 400);
     await profile({ finds: ['29'] }, {}, 401);
@@ -318,7 +326,16 @@ test('VK launch data identifies an account across sessions and rejects a differe
     assert.equal(restored.earned, 100);
     assert.equal(restored.reputation, 10);
     assert.equal(restored.daily, 10);
-    assert.ok(['01', '23', '24', '25'].every(id => restored.finds[id]));
+    assert.ok(['23', '24', '25'].every(id => restored.finds[id]));
+    assert.equal(restored.finds['01'],undefined);
+    await Promise.all([
+      profile({training:['collection','story']},launchA),
+      profile({training:['rankings']},launchB),
+    ]);
+    const {payload: allTrainingFinished} = await api(server,'progress',launchB);
+    assert.deepEqual(allTrainingFinished.trainingCompleted,{prologue:true,collection:true,story:true,rankings:true});
+    assert.equal(allTrainingFinished.finds['01'],true);
+    assert.equal(allTrainingFinished.earned,100);
     assert.deepEqual(restored.audioSettings, { ...initialAudio, musicVolume: 16, effectsVolume: 12 });
 
     const other = { authorization: signedLaunch('1002') };
