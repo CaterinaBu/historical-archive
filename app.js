@@ -1413,7 +1413,7 @@ function collectionTraining() {
       <div class="person-grid">${collectionTrainingDossier(houdini,houdini.facts.length)}
       ${step>1 ? collectionTrainingDossier(robertHoudin,visibleFacts,research) : ''}</div></section>` : '';
   return `<div class="stack collection-training">${heading('Коллекция','',`Обучение · ${step+1} из ${cards.length}`)}
-    ${speech({lines:cards[step].map(text=>({speaker:'anna',text}))})}
+    ${speech({lines:cards[step]})}
     ${example}
     <div class="buttons">
       ${step>0?button('Предыдущая карточка','collection-training-prev',{style:'btn secondary',icon:'left'}):''}
