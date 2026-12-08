@@ -49,7 +49,9 @@ async function completedDaily(connection, playerId, date) {
 async function progress(connection, playerId, date, daily) {
   const { rows: [row] } = await connection.query(`
     SELECT EXISTS(SELECT 1 FROM archive_quiz_rounds WHERE player_id=player.id
-             AND status='finished' OFFSET 1 LIMIT 1) AS "bannerEligible", player.ad_rounds AS "adRounds", player.facts, player.discovered, player.earned, player.paid, player.inventory, player.donations, player.reputation, player.finds,
+             AND status='finished' OFFSET 1 LIMIT 1) AS "bannerEligible",
+           EXISTS(SELECT 1 FROM archive_quiz_rounds WHERE player_id=player.id AND status='finished') AS "hasFinishedRound",
+           player.ad_rounds AS "adRounds", player.facts, player.discovered, player.earned, player.paid, player.inventory, player.donations, player.reputation, player.finds,
            player.audio_settings AS "audioSettings",
            player.last_normal_result AS "lastNormalResult",
            COALESCE(today.score, 0) AS daily, yesterday.score AS yesterday,
@@ -173,6 +175,9 @@ export function createQuiz(database, data, now = () => new Date(), analytics) {
     rankings(playerId) {
       const date = dateFor(now);
       return database.transaction(connection => rankings(connection,playerId,date,dateString(asDayNumber(date)-1)));
+    },
+    async setRankingVisibility(playerId, hidden) {
+      await database.query('UPDATE archive_players SET ranking_hidden = $2 WHERE id = $1', [playerId, hidden]);
     },
     shop(playerId, id, command) {
       return database.transaction(async connection => {

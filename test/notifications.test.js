@@ -162,6 +162,8 @@ test('notification settings require a signed VK profile and only the configured 
     assert.deepEqual(await consent('reminders',true),{status:200,payload:{reminders:true,news:false}});
     assert.deepEqual(await consent('news',true),{status:200,payload:{reminders:true,news:true}});
     assert.deepEqual(await consent('reminders',false),{status:200,payload:{reminders:false,news:true}});
+    assert.deepEqual(await consent('all',false),{status:200,payload:{reminders:false,news:false}});
+    assert.deepEqual(await consent('all',true),{status:200,payload:{reminders:true,news:true}});
     assert.deepEqual(await request('admin/notifications',owner,{method:'POST',body:campaign}),{status:202,payload:{total:1}});
     setDate('2026-12-01T12:01:00Z');
     const { payload } = await request('progress','400',{allowed:0});

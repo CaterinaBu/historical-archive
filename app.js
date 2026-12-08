@@ -78,7 +78,8 @@ function moscowDay() {
   return Date.UTC(+parts.year,+parts.month-1,+parts.day)/86400000;
 }
 const initialState = (today = moscowDay()) => ({
-  started:false, tutorial:0, tutorialResponse:null, dayNumber:1, calendarDay:today, observedMoscowDay:today, lastSalary:0, salaryJoke:null, pendingYesterday:null,
+  started:false, tutorial:0, tutorialResponse:null, tutorialMode:null, notificationPromptDismissed:false,
+  dayNumber:1, calendarDay:today, observedMoscowDay:today, lastSalary:0, salaryJoke:null, pendingYesterday:null,
   earned:0, paid:0, reputation:0, daily:0, playedToday:false, dailyYesterday:null, donations:0, pendingChapters:[], inventory:{exclude:0,retry:0,expert:0},
   discovered:{}, facts:{}, finds:{}, openChapters:{}, readChapters:{}, finaleAvailable:false,
   finaleRead:false, dayResults:{}, lastNormalResult:null, audioConfigured:false, ...audioDefaults, absence:0,
@@ -90,6 +91,7 @@ let firstRoundAnalytics;
 let analyticsConsentTask;
 let notificationPreferences;
 let notificationConsentPending = false;
+let hasFinishedRound = false;
 const trackedStages = new Set();
 let deletionEnabled = false;
 let accountDeleted = false;
@@ -108,6 +110,7 @@ const closedDayNotices = new Map();
 let standings;
 let standingsLoading = false;
 let standingsError = false;
+let rankingVisibilityPending = false;
 let observedServerDay = moscowDay();
 
 let openingVkLeaderboard = false;
@@ -120,6 +123,7 @@ async function openVkLeaderboard() {
     const bridge = window.vkBridge;
     const event = 'VKWebAppShowLeaderBoardBox';
     if (!bridge || (bridge.supportsAsync && !await bridge.supportsAsync(event))) {
+      console.debug('Этот клиент VK не поддерживает таблицу друзей.');
       showDialog('vk-leaderboard-unavailable','Рейтинг друзей',note('В этой версии VK таблица друзей недоступна','')+button('Закрыть','dismiss'));
       return;
     }
@@ -127,8 +131,10 @@ async function openVkLeaderboard() {
     const result = await bridge.send(event,{user_result:score});
     if (!result?.success) throw new Error('VK не открыл таблицу друзей.');
   } catch (error) {
+    const code=error?.error_data?.error_code ?? error?.status;
+    console.debug('Не удалось открыть таблицу друзей VK',Number.isInteger(code)?code:'без кода');
     showDialog('vk-leaderboard-unavailable','Рейтинг друзей',
-      note(error.status === 503 ? 'Таблица VK пока недоступна.' : 'Не удалось открыть таблицу VK. Попробуйте ещё раз.','')
+      note(error?.status === 503 ? 'Таблица VK пока недоступна.' : 'Не удалось открыть таблицу VK. Попробуйте ещё раз.','')
         +button('Закрыть','dismiss'));
   } finally {
     openingVkLeaderboard = false;
@@ -222,7 +228,7 @@ async function refreshAccount() {
       const changed = progress.notifications?.reminders !== notificationPreferences?.reminders ||
         progress.notifications?.news !== notificationPreferences?.news;
       notificationPreferences = progress.notifications;
-      if (changed && route.page === 'settings') render(false);
+      if (changed && ['home','settings'].includes(route.page)) render(false);
     }
     const previous = count(state.finds);
     applyAccountFinds(progress.finds);
@@ -230,7 +236,7 @@ async function refreshAccount() {
     if (receivedProgress === progressRevision && !quizRequestPending && !isPartyPage(route.page)) {
       const dayChanged = state.calendarDay !== progress.calendarDay;
       const scoreChanged = state.earned !== progress.earned || state.reputation !== progress.reputation ||
-        Boolean(todayResult()) !== Boolean(progress.dailyResult);
+        Boolean(todayResult()) !== Boolean(progress.dailyResult) || hasFinishedRound !== progress.hasFinishedRound;
       const shopChanged = state.paid !== progress.paid || state.donations !== progress.donations ||
         count(state.facts) !== count(progress.facts) || count(state.discovered) !== count(progress.discovered) ||
         Object.keys(hintInfo).some(id => state.inventory[id] !== (progress.inventory[id] ?? 0));
@@ -252,6 +258,7 @@ function applyDatabaseProgress(progress, notifyFinds = false) {
   progressRevision++;
   state.adRounds=progress.adRounds;
   bannerEligible=progress.bannerEligible===true;
+  hasFinishedRound=progress.hasFinishedRound===true;
   const { facts, discovered, earned, paid, inventory, donations, reputation, daily, yesterday, lastNormalResult, calendarDay } = progress;
   Object.assign(state, { facts, discovered, earned, paid, donations, reputation, daily, lastNormalResult, calendarDay,
     inventory:Object.assign({exclude:0,retry:0,expert:0},inventory),
@@ -294,7 +301,6 @@ let notices = [];
 let modalKey = null;
 let modalPrevious = null;
 let scrollForPop = 0;
-let redirectAfterTutorial = null;
 let quizRequestPending = false;
 let bannerEligible=false, bannerTarget=null, bridgeHidden=false, bannerDelay;
 const updateBanner=deskBanner(window.vkBridge,side=>{
@@ -502,7 +508,8 @@ function showServerDayNotice() {
     const {score,place} = serverDay.yesterday;
     activeDayNotice = {kind:'yesterday',day:day - 1};
     const text = route.page==='home'?'К рабочему столу':'Продолжить';
-    showDialog('yesterday','Вчерашний итог',note('Ваш результат',`Место — ${number(place)}. Очки — ${number(score)}.`)+button(text,'dismiss'));
+    const result = place == null ? `Очки — ${number(score)}.` : `Место — ${number(place)}. Очки — ${number(score)}.`;
+    showDialog('yesterday','Вчерашний итог',note('Ваш результат',result)+button(text,'dismiss'));
     return true;
   }
   return false;
@@ -647,7 +654,7 @@ function home() {
         <div class="hero-copy">
           <h1 class="${state.started?'desk-title':''}">${state.started?'Рабочий стол':'Исторический архив'}</h1>
           <p class="lede">${label(state.started?'Восстанавливайте биографии и узнавайте, что случилось в архиве.':'В архиве перепутались биографии. Помогите сотрудникам восстановить документы и выяснить, что произошло.')}</p>
-          ${button(state.started?'Начать партию':state.tutorial?'Продолжить пролог':'Начать работу',state.started?'start':'intro',{id:'normal',style:'btn gold',icon:'arrow'})}
+          ${button(state.started?'Начать партию':state.tutorial?'Продолжить пролог':'Начать работу',state.started?'start':'intro',{id:state.started?'normal':state.tutorialMode ?? (state.tutorial?'':'normal'),style:'btn gold',icon:'arrow'})}
         </div>
         <div class="hero-art">${photo('workdesk-hero')}</div>
       </section>
@@ -660,6 +667,7 @@ function home() {
       ${modeCard('Игра дня',todayResult()?'Готово. Открыть итог':'Одна личность. Одно дело в день','daily','', 'calendar')}
       ${modeCard('Ежедневная зарплата',(databaseProgress?serverDay.first:state.dayNumber===1)?'Со второго календарного дня':
         (databaseProgress?serverDay.salary:state.lastSalary===state.dayNumber)?'Сегодня начислена':'К выдаче','salary','', 'clip')}
+      ${notificationOffer()}
       <div class="surface stack compact">
         <h3>Восстановление архива</h3>
         <div class="ratio"><strong>${number(count(state.facts))}</strong> из ${number(count(DATA.facts))} фактов</div>
@@ -705,9 +713,17 @@ function intro() {
   const cards=DATA.story.prologue.cards;
   const end=step===cards.length;
   const card=cards[end?step-1:step];
+  const instructions = end ? `<section class="surface stack compact">
+    ${note('Обычная партия','Десять вопросов с четырьмя вариантами. Верный ответ восстанавливает факт. За каждый верный ответ в завершённой партии начислят 10 скрепок и одно очко репутации и настроя дня.')}
+    ${note('Подсказки','Купите заранее в магазине или прямо в вопросе. Метод исключения убирает один неверный вариант, Мнение эксперта показывает верный, а Право на ошибку даёт вторую попытку.')}
+    ${note('Игра дня','Все вопросы про одну личность. Подсказок нет. За завершение получите ещё 50 скрепок. Новое дело открывается в 00:00 МСК.')}
+    ${note('Коллекция и сюжет','Карточки и факты собираются в коллекции. Восстанавливайте досье, чтобы открывать главы. Архивные находки тоже хранятся в коллекции.')}
+    </section>` : '';
+  const finishLabel = state.tutorialMode==='day' ? 'К Игре дня' : state.tutorialMode==='normal' ? 'Начать партию' : 'К рабочему столу';
   return `<div class="stack">${heading(card.title,'',`Пролог · ${card.number} из ${cards.length}`)}${speech(card)}
+  ${instructions}
   <div class="buttons">${step>0?prev:''}
-  ${button(end?(replay?'Вернуться к сюжету':'Вернуться к работе'):step===tutorialStep-1?'К пробному вопросу':'Следующая карточка',end?(replay?'back':'intro-end'):'intro-next',{icon:'arrow'})}</div></div>`;
+  ${button(end?(replay?'Вернуться к сюжету':finishLabel):step===tutorialStep-1?'К пробному вопросу':'Следующая карточка',end?(replay?'back':'intro-end'):'intro-next',{icon:'arrow'})}</div></div>`;
 }
 function moveIntro(direction) {
   if (route.page==='intro-replay') {
@@ -721,7 +737,8 @@ function moveIntro(direction) {
 function start(mode) {
   syncMoscowDay(true);
   if (!state.started) {
-    redirectAfterTutorial=mode;
+    state.tutorialMode=mode;
+    save(false);
     if (route.page!=='intro') go('intro');
     return;
   }
@@ -760,7 +777,7 @@ async function performQuizRequest(request, apply) {
   } catch (error) {
     const retryable = !error.status || error.status >= 500;
     if (retryable) retryQuizRequest = () => performQuizRequest(request, apply);
-    const message = retryable ? 'Проверьте соединение с тестовым сервером и повторите действие.' : error.message;
+    const message = retryable ? 'Не удалось загрузить данные игры. Проверьте интернет и попробуйте снова.' : error.message;
     showDialog('quiz-error','Не удалось продолжить',`<p>${label(message)}</p>${button(retryable?'Повторить':'Закрыть',retryable?'retry-quiz':'dismiss')}`);
     return;
   } finally {
@@ -1131,8 +1148,9 @@ function doubleReward() {
     if (!item.ticket) {
       const grant=await quizProgress.ad(item.id,'reward');
       if (grant.result) return grant;
-      if (!grant.ticket || document.hidden || !await available(window.vkBridge,'reward') ||
-          document.hidden || !await displayAd(window.vkBridge,'reward')) return null;
+      if (!grant.ticket || document.hidden) return null;
+      if (Date.now()-item.time>60000 && !await available(window.vkBridge,'reward')) return null;
+      if (document.hidden || !await displayAd(window.vkBridge,'reward')) return null;
       item.ticket=grant.ticket;
       try { localStorage.setItem(pendingKey(item.id),item.ticket); } catch {}
     }
@@ -1440,7 +1458,7 @@ function personalScore(score) {
 }
 
 async function loadRankings() {
-  if (!databaseProgress || standingsLoading) return;
+  if (!databaseProgress || standingsLoading || rankingVisibilityPending) return;
   standingsLoading = true;
   standingsError = false;
   try {
@@ -1451,6 +1469,25 @@ async function loadRankings() {
   } finally {
     standingsLoading = false;
     if (['ratings','patrons'].includes(route.page)) render(false);
+  }
+}
+
+async function changeRankingVisibility() {
+  if (!standings || standingsLoading || standingsError || rankingVisibilityPending) return;
+  rankingVisibilityPending = true;
+  render();
+  try {
+    standings = await quizProgress.setRankingVisibility(!standings.hidden);
+    announces(standings.hidden ? 'Вы скрыты в общих рейтингах.' : 'Вы снова отображаетесь в общих рейтингах.');
+  } catch {
+    showDialog('ranking-visibility-error','Не удалось изменить видимость',
+      '<p>Откройте рейтинги заново, чтобы проверить текущую настройку.</p>'+button('Закрыть','dismiss'));
+  } finally {
+    rankingVisibilityPending = false;
+    if (['ratings','patrons'].includes(route.page)) {
+      render();
+      if (!modal.open) app.querySelector('[data-action="ranking-visibility"]')?.focus({preventScroll:true});
+    }
   }
 }
 
@@ -1466,6 +1503,12 @@ function ratings() {
   const current=route.tab || 'reputation';
   const controls=tabs([['reputation','Репутация'],['day','Настрой дня']],current,'rating-tab','Рейтинг');
   if (databaseProgress) return `<div class="stack">${sectionHeading('Рейтинги',controls)}
+    <div class="surface stack compact">
+      <p class="small">В общих рейтингах видны место, очки, игровой значок и служебный номер профиля. Имя и фото из VK здесь не показываются.</p>
+      ${standings ? `<p class="small subtle">${standings.hidden?'Вы скрыты в общих рейтингах Архива.':'Вы отображаетесь в общих рейтингах Архива.'}</p>
+        ${button(standings.hidden?'Показывать меня':'Скрыть меня','ranking-visibility',
+          {style:'btn secondary',disabled:standingsLoading || standingsError || rankingVisibilityPending})}` : ''}
+    </div>
     ${vkLaunch && current==='reputation'?button('Сравнить с друзьями в VK','vk-friends-ranking',
       {style:'btn secondary',disabled:openingVkLeaderboard}):''}
     <p class="small subtle">${current==='reputation'?'Очки накапливаются без сброса.':'Суточный рейтинг обновляется в 00:00 МСК.'}</p>
@@ -1554,7 +1597,6 @@ function shop() {
    </section>
    <section class="stack shop-support" aria-labelledby="shop-support">
     <h2 id="shop-support">Поддержка игры</h2>
-    ${supportLink}
     ${listItem('Фонд моральной поддержки архива',`Ваш вклад: ${amount(state.donations)}`,'fund','','heart')}
    </section>
    </div>`;
@@ -1750,30 +1792,38 @@ async function showAnalyticsReport() {
       current.textContent = error.status ? error.message : 'Не удалось загрузить статистику.';
   }
 }
-function notificationSettings() {
-  if (!notificationPreferences) return '';
-  return `<section class="surface stack" data-notification-settings>
-    <h2>Уведомления ВКонтакте</h2>
-    <label class="setting"><span>Напоминания об игре</span>
-      <input type="checkbox" data-notification-topic="reminders" aria-describedby="reminder-description" ${notificationPreferences.reminders ? 'checked' : ''}></label>
-    <p id="reminder-description" class="small subtle">Напомним в 19:00 по вашему времени после 3, 7 и 30 дней без игры.</p>
-    <label class="setting"><span>Новости и поздравления</span>
-      <input type="checkbox" data-notification-topic="news" aria-describedby="news-description" ${notificationPreferences.news ? 'checked' : ''}></label>
-    <p id="news-description" class="small subtle">Редкие новости «Исторического архива» и поздравления с праздниками.</p>
+const receivesNotifications = () => notificationPreferences?.reminders || notificationPreferences?.news;
+
+function notificationOffer() {
+  if (!notificationPreferences || !state.started || !hasFinishedRound ||
+      receivesNotifications() || state.notificationPromptDismissed) return '';
+  return `<section class="surface stack compact">
+    <strong>Уведомления от Архива</strong>
+    <p class="small subtle">Можем изредка напоминать об игре и делиться новостями во ВКонтакте.</p>
+    <div class="buttons">
+      ${button('Разрешить уведомления','enable-notifications',{disabled:notificationConsentPending})}
+      ${button('Позже','dismiss-notification-offer',{style:'btn secondary',disabled:notificationConsentPending})}
+    </div>
   </section>`;
 }
 
-async function changeNotificationConsent(control) {
-  const topic = control.dataset.notificationTopic;
+function notificationSettings() {
+  if (!notificationPreferences) return '';
+  const enabled = receivesNotifications();
+  return `<section class="surface stack">
+    <h2>Уведомления ВКонтакте</h2>
+    <p class="small subtle">${enabled?'Уведомления включены.':'Уведомления выключены.'}</p>
+    ${button(enabled?'Отключить уведомления':'Разрешить уведомления',enabled?'disable-notifications':'enable-notifications',
+      {style:'btn secondary',disabled:notificationConsentPending})}
+  </section>`;
+}
+
+async function setNotifications(enabled) {
   if (!notificationPreferences || notificationConsentPending || accountDeleted) return;
-  const enabled = control.checked;
-  const active = notificationPreferences.reminders || notificationPreferences.news;
-  const setting = control.closest('[data-notification-settings]');
-  const toggleInputs = disabled => setting.querySelectorAll('input').forEach(input => { input.disabled = disabled; });
   notificationConsentPending = true;
-  toggleInputs(true);
+  render();
   try {
-    if (enabled && !active) {
+    if (enabled) {
       const { data, cancelled } = await sendSocialMethod('VKWebAppAllowNotifications');
       if (data?.result !== true) {
         if (!cancelled) announces('ВКонтакте не подтвердил разрешение на уведомления.');
@@ -1781,20 +1831,18 @@ async function changeNotificationConsent(control) {
       }
     }
     if (accountDeleted) return;
-    notificationPreferences = await quizProgress.notificationConsent(topic,enabled);
-    if (!notificationPreferences.reminders && !notificationPreferences.news) {
+    notificationPreferences = await quizProgress.notificationConsent('all',enabled);
+    if (!enabled) {
+      state.notificationPromptDismissed = true;
+      save(false);
       await sendSocialMethod('VKWebAppDenyNotifications');
     }
-    announces(enabled ? 'Подписка включена.' : 'Подписка отключена.');
+    announces(enabled ? 'Уведомления включены.' : 'Уведомления отключены.');
   } catch (error) {
-    announces(error.status === 401 ? 'Откройте игру заново из ВКонтакте.' : 'Не удалось сохранить подписку. Попробуйте снова.');
+    announces(error.status === 401 ? 'Откройте игру заново из ВКонтакте.' : 'Не удалось сохранить настройку уведомлений. Попробуйте снова.');
   } finally {
     notificationConsentPending = false;
-    for (const input of app.querySelectorAll('[data-notification-topic]')) {
-      input.checked = notificationPreferences?.[input.dataset.notificationTopic] === true;
-      input.disabled = false;
-    }
-    if (control.isConnected) control.focus({preventScroll:true});
+    if (['home','settings'].includes(route.page)) render();
   }
 }
 
@@ -1956,10 +2004,6 @@ async function deleteAccount() {
 
 function about() {
   return `<div class="stack">${heading('Об игре')}${supportLink}
-   ${legalDocuments ? `<section class="surface stack compact"><h2>Документы</h2>
-    <a href="${e(legalDocuments.agreement.url)}" target="_blank" rel="noopener noreferrer">Пользовательское соглашение</a>
-    <a href="${e(legalDocuments.privacy.url)}" target="_blank" rel="noopener noreferrer">Политика конфиденциальности</a>
-   </section>` : ''}
    <section class="surface stack">
      <p><strong>Дорогой сотрудник Архива!</strong></p>
      <p>${label('Пусть эта игра поможет вспомнить забытое и узнать новое. Особенно здорово, если после очередного вопроса захочется почитать о ком-нибудь подробнее.')}</p>
@@ -1977,6 +2021,10 @@ function about() {
    <form class="surface stack compact" id="password"><label class="field">Служебный доступ<input type="text" name="secret" maxlength="32" autocomplete="off" required></label>
    <button class="btn secondary" type="submit">Проверить пароль</button><p id="password-status" class="small" role="status"></p></form>
    ${button('Не нажимать','secret-button',{style:'btn danger secret-button'})}
+   ${legalDocuments ? `<section class="surface stack compact"><h2>Документы</h2>
+    <a href="${e(legalDocuments.agreement.url)}" target="_blank" rel="noopener noreferrer">Пользовательское соглашение</a>
+    <a href="${e(legalDocuments.privacy.url)}" target="_blank" rel="noopener noreferrer">Политика конфиденциальности</a>
+   </section>` : ''}
    ${deletionEnabled ? button('Удалить игровые данные','confirm-delete-player',{style:'btn text-button',attrs:'aria-haspopup="dialog"'}) : ''}</div>`;
 }
 function render(focus = false, scroll = null) {
@@ -2047,9 +2095,6 @@ app.addEventListener('change', event=>{
   sound.update(state);
   if (setting) sound.unlock(state);
 });
-app.addEventListener('change', event=>{
-  if (event.target.matches('input[data-notification-topic]')) void changeNotificationConsent(event.target);
-});
 app.addEventListener('input', event=>{
   if (event.target.form?.id==='donation') showDonationError(event.target.form,'');
   const volume=event.target.dataset.volume;
@@ -2086,6 +2131,10 @@ const actions = { double:doubleReward,
   'publish-result':publishResult,
   'analytics-report':showAnalyticsReport,
   'notification-campaigns':openNotificationCampaigns,
+  'enable-notifications':()=>setNotifications(true),
+  'disable-notifications':()=>setNotifications(false),
+  'dismiss-notification-offer':()=>{state.notificationPromptDismissed=true;save(false);render();},
+  'ranking-visibility':changeRankingVisibility,
   'compose-notification':()=>composeNotification(),
   'analytics-setting':()=>updateAnalyticsConsent(!firstRoundAnalytics?.enabled),
   'confirm-delete-player':confirmAccountDeletion, 'delete-player':deleteAccount,
@@ -2102,7 +2151,11 @@ const actions = { double:doubleReward,
     closeDialog();
   },
   reputation:()=>openRoot('ratings',{tab:'reputation'}),
-  settings:()=>{go('settings');void refreshAccount();}, intro:()=>{redirectAfterTutorial=null;go('intro');},
+  settings:()=>{go('settings');void refreshAccount();}, intro:id=>{
+    if (['normal','day'].includes(id) || !state.tutorial) state.tutorialMode=id || null;
+    save(false);
+    go('intro');
+  },
   'intro-prev':()=>moveIntro(-1), 'intro-next':()=>moveIntro(1),
   'training-answer':id=>{
     const replay=route.page==='intro-replay';
@@ -2119,9 +2172,18 @@ const actions = { double:doubleReward,
     announces(correct?tutorialQuestion.feedbackCorrect:tutorialQuestion.feedbackIncorrect);
     app.querySelector('[data-action="intro-next"]')?.focus({preventScroll:true});
   },
-  'intro-end':()=>{state.started=true;void trackFirstRound('prologue_done');earnedFind('01');save();setRoute({page:'home'},true);
-    if (redirectAfterTutorial==='day') {redirectAfterTutorial=null;daily();}
-    flushNotices();},
+  'intro-end':()=>{
+    const mode=state.tutorialMode;
+    state.tutorialMode=null;
+    state.started=true;
+    void trackFirstRound('prologue_done');
+    earnedFind('01');
+    save();
+    setRoute({page:'home'},true);
+    if (mode==='day') return daily();
+    if (mode==='normal') return start('normal');
+    flushNotices();
+  },
   start, daily, salary:()=>{
     if (databaseProgress) {
       if (state.started && !serverDay.entered) {void enterServerDay();return;}

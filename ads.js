@@ -4,19 +4,30 @@ async function bounded(operation, ms) {
   let timer;
   try {
     return await Promise.race([operation(),new Promise(resolve=>{timer=setTimeout(()=>resolve(false),ms);})]);
-  } catch { return false; }
+  } catch (error) {
+    const code=error?.error_data?.error_code;
+    console.debug('Ошибка рекламного запроса VK',Number.isInteger(code)?code:'без кода');
+    return false;
+  }
   finally { clearTimeout(timer); }
 }
 
 export function available(bridge,format) {
   return bounded(async()=>{
-    if (!await bridge?.supportsAsync?.(check) || !await bridge.supportsAsync(show)) return false;
-    return (await bridge.send(check,{ad_format:format}))?.result===true;
+    if (!await bridge?.supportsAsync?.(check) || !await bridge.supportsAsync(show)) {
+      console.debug('Этот клиент VK не поддерживает показ рекламы',format);
+      return false;
+    }
+    const result=(await bridge.send(check,{ad_format:format}))?.result===true;
+    console.debug('VK проверил доступность рекламы',format,result);
+    return result;
   },5000);
 }
 
-export function displayAd(bridge,format) {
-  return bounded(async()=> (await bridge.send(show,{ad_format:format}))?.result===true,180000);
+export async function displayAd(bridge,format) {
+  const result=await bounded(async()=> (await bridge.send(show,{ad_format:format}))?.result===true,180000);
+  console.debug('VK подтвердил показ рекламы',format,result);
+  return result;
 }
 
 // VK owns the banner rectangle in resize mode. Keep controls out of the

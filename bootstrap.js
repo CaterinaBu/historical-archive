@@ -31,42 +31,35 @@ function onStorageError(error) {
     return;
   }
   showStatus(databaseProgress
-    ? 'Не удалось открыть тестовое сохранение. Проверьте, запущен ли сервер, и попробуйте снова.'
+    ? 'Не удалось загрузить данные игры. Проверьте интернет и попробуйте снова.'
     : 'Не удалось сохранить прогресс. Проверьте, разрешено ли браузеру хранить данные сайта, и попробуйте снова.');
 }
 
 function showLegalDocuments(documents, proceed, message = '') {
   const main = document.createElement('main');
   main.id = 'main';
-  main.className = 'frame legal-entry';
+  main.className = 'frame legal-entry legal-admission';
   const form = document.createElement('form');
-  form.className = 'surface stack';
+  form.className = 'surface stack legal-form';
   const title = document.createElement('h1');
   title.tabIndex = -1;
-  title.textContent = 'Перед началом игры';
+  title.textContent = 'Формальности с документами';
   const text = document.createElement('p');
-  text.textContent = 'Ознакомьтесь с документами «Исторического архива», чтобы продолжить.';
+  text.append('Нажимая «Принять и продолжить», вы принимаете ');
   form.append(title,text);
 
-  const checks = [];
-  for (const [key, name, statement] of [
-    ['agreement','Пользовательское соглашение','Принимаю пользовательское соглашение.'],
-    ['privacy','Политика конфиденциальности','Подтверждаю ознакомление с политикой конфиденциальности.'],
+  for (const [key, name, suffix] of [
+    ['agreement','пользовательское соглашение',' и подтверждаете, что ознакомились с '],
+    ['privacy','политикой конфиденциальности','.'],
   ]) {
     const {url,version} = documents[key];
     const link = document.createElement('a');
     link.href = url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.textContent = `${name} · версия ${version}`;
-    const label = document.createElement('label');
-    label.className = 'setting legal-check';
-    const check = document.createElement('input');
-    check.type = 'checkbox';
-    check.required = true;
-    label.append(check,statement);
-    form.append(link,label);
-    checks.push(check);
+    link.textContent = name;
+    link.title = `Версия ${version}`;
+    text.append(link,suffix);
   }
 
   const status = document.createElement('p');
@@ -77,21 +70,17 @@ function showLegalDocuments(documents, proceed, message = '') {
   submit.className = 'btn primary';
   submit.type = 'submit';
   submit.textContent = 'Принять и продолжить';
-  submit.disabled = true;
-  form.append(submit,status);
+  form.append(status,submit);
   main.append(form);
   app.replaceChildren(main);
   title.focus();
 
   let pending = false;
-  const checked = () => checks.every(check=>check.checked);
-  const update = () => {submit.disabled = pending || !checked();};
-  form.addEventListener('input',update);
   form.addEventListener('submit',async event => {
     event.preventDefault();
-    if (pending || !checked()) return;
+    if (pending) return;
     pending = true;
-    update();
+    submit.disabled = true;
     status.textContent = '';
     try {
       await quizProgress.acceptLegal({
@@ -105,7 +94,7 @@ function showLegalDocuments(documents, proceed, message = '') {
       } else {
         status.textContent = error.status === 401 ? 'Откройте игру заново из ВКонтакте.' : 'Не удалось продолжить. Попробуйте ещё раз.';
         pending = false;
-        update();
+        submit.disabled = false;
       }
     }
   });

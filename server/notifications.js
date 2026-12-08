@@ -63,17 +63,20 @@ export async function createNotifications(database, now, { appId, serviceKey, se
 
   async function consent(player, command) {
     const { topic, enabled, zone } = command ?? {};
-    if (!Object.hasOwn(byTopic, topic) || typeof enabled !== 'boolean') {
+    if ((topic !== 'all' && !Object.hasOwn(byTopic, topic)) || typeof enabled !== 'boolean') {
       throw new RequestError(400, 'Проверьте настройки уведомлений.');
     }
-    const column = byTopic[topic];
+    const columns = topic === 'all' ? Object.values(byTopic) : [byTopic[topic]];
+    const updates = columns.map(column =>
+      `${column} = CASE WHEN $2::timestamptz IS NULL THEN NULL ELSE COALESCE(archive_notification_preferences.${column}, $2) END`
+    );
     const timestamp = now();
     const optedIn = enabled ? timestamp : null;
     const { rows: [row] } = await database.query(`
-      INSERT INTO archive_notification_preferences (player_id, ${column}, changed_at, last_visit, time_zone)
-      VALUES ($1, $2, $3, $3, COALESCE($4, 'Europe/Moscow'))
+      INSERT INTO archive_notification_preferences (player_id, ${columns.join(', ')}, changed_at, last_visit, time_zone)
+      VALUES ($1, ${columns.map(() => '$2').join(', ')}, $3, $3, COALESCE($4, 'Europe/Moscow'))
       ON CONFLICT (player_id) DO UPDATE
-        SET ${column} = CASE WHEN $2::timestamptz IS NULL THEN NULL ELSE COALESCE(archive_notification_preferences.${column}, $2) END,
+        SET ${updates.join(', ')},
             changed_at = GREATEST(archive_notification_preferences.changed_at, $3),
             time_zone = COALESCE($4, archive_notification_preferences.time_zone),
             last_visit = GREATEST(archive_notification_preferences.last_visit, $3), last_reminder = 0

@@ -11,7 +11,14 @@ export async function publishVkScore(serviceKey, userId, score) {
     const response = await fetch('https://api.vk.ru/method/secure.addAppEvent', {
       method: 'POST', body, signal: AbortSignal.timeout(4000), redirect: 'error',
     });
-    if (response.ok && (await response.json()).response === 1) return;
+    if (response.ok) {
+      const payload = await response.json();
+      if (payload.response === 1) return;
+      const code = payload.error?.error_code;
+      console.warn('VK не принял результат для таблицы друзей', Number.isInteger(code) ? code : 'без кода');
+    } else {
+      console.warn('Ошибка HTTP при записи результата в VK', response.status);
+    }
   } catch {
     // The network error or VK response may contain credentials. Return a generic error.
   }

@@ -75,7 +75,12 @@ small,.small{font-size:.85rem}
 .layout{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
 main{min-width:0;padding-block:23px 31px}
 .legal-entry{max-width:650px}
-.setting.legal-check{justify-content:flex-start}
+.legal-admission{max-width:520px;padding-block:clamp(18px,5vh,46px)}
+.legal-form{padding:clamp(16px,4vw,24px);gap:12px}
+.legal-form h1{font-size:clamp(1.35rem,4vw,1.75rem)}
+.legal-form a{text-decoration:underline;text-underline-offset:.15em}
+.legal-form [role=status]:empty{display:none}
+.legal-form button{justify-self:start}
 main:focus{outline:none}
 .stack{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-content:start}
 .compact{gap:8px}

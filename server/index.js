@@ -191,6 +191,12 @@ async function handleApi(request, response, url, quiz, vk) {
     return json(response, 200, { score: await vk.leaderboard.sync(player) });
   }
   if (request.method === 'GET' && path === '/api/rankings') return json(response, 200, await quiz.rankings(player));
+  if (request.method === 'PUT' && path === '/api/rankings/visibility') {
+    const { hidden } = (await readJson(request)) ?? {};
+    if (typeof hidden !== 'boolean') throw new RequestError(400, 'Выберите, показывать ли вас в рейтингах.');
+    await quiz.setRankingVisibility(player, hidden);
+    return json(response, 200, await quiz.rankings(player));
+  }
   if (request.method === 'POST' && path === '/api/day-entry') return json(response, 200, await quiz.dayEntry(player));
   if (request.method === 'POST' && path === '/api/day-notice') {
     const { kind, day } = (await readJson(request)) ?? {};
@@ -237,7 +243,13 @@ async function serveBrowser(request, response, path, index, vkBridge) {
     if (error.code === 'ENOENT') throw new RequestError(404, 'Файл не найден.');
     throw error;
   });
-  response.writeHead(200, { 'Content-Type': contentTypes[extname(name)], 'Content-Length': entry.size });
+  const etag = `W/"${entry.size.toString(16)}-${entry.mtimeMs.toString(16)}"`;
+  const headers = { 'Cache-Control': mediaFile.test(name) ? 'public, max-age=86400' : 'public, no-cache', ETag: etag };
+  if (request.headers['if-none-match']?.split(',').some(value => ['*', etag, etag.slice(2)].includes(value.trim()))) {
+    response.writeHead(304, headers).end();
+    return;
+  }
+  response.writeHead(200, { ...headers, 'Content-Type': contentTypes[extname(name)], 'Content-Length': entry.size });
   if (request.method === 'HEAD') response.end();
   else await pipeline(createReadStream(file), response);
 }

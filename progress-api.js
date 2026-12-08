@@ -40,6 +40,7 @@ export const quizProgress = {
   dayEntry: () => request('day-entry', 'POST'),
   acknowledge: notice => request('day-notice', 'POST', notice, true),
   rankings: () => request('rankings'),
+  setRankingVisibility: hidden => request('rankings/visibility', 'PUT', {hidden}),
   payments: (q,before) => request('admin/payments?'+new URLSearchParams({q,before})),
   changePayment: (o,action) => request(`admin/payments/${o.receipt}/${o.order_id}/${action}`,'POST'),
   order: id => request("orders/"+id),
