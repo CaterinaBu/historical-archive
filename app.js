@@ -40,6 +40,7 @@ const icons = {
   heart:'<path d="M12 20 4.5 13a4.5 4.5 0 0 1 7.5-5 4.5 4.5 0 0 1 7.5 5Z"/>',
   info:'<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8v.1"/>',
   portrait:'<circle cx="12" cy="8" r="3.5"/><path d="M5 20v-2a7 7 0 0 1 14 0v2"/>',
+  bookmark:'<path d="M6 4h12v16l-6-4-6 4z"/>',
 };
 const e = (value) => String(value ?? '').replace(/[&<>"']/g, character =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[character]));
@@ -711,11 +712,8 @@ function home() {
         <div class="ratio"><strong>${number(count(state.facts))}</strong> из ${number(count(DATA.facts))} фактов</div>
         ${meter(count(state.facts),count(DATA.facts),'Восстановлено фактов')}
       </div>
-      ${vkLaunch ? `<div class="desk-social">
-        ${button('Пригласить друга','invite',{style:'btn social-action',attrs:'aria-haspopup="dialog"'})}
-        ${button('Добавить в избранное','favorite',{style:'btn social-action',
-          attrs:`aria-haspopup="dialog" aria-disabled="${favoritePending}"`+(favoriteSupported && !favoriteAdded ? '' : ' hidden')})}
-      </div>` : ''}
+      ${vkLaunch ? button('Добавить в избранное','favorite',{style:'btn secondary favorite-action',icon:'bookmark',
+        attrs:`aria-haspopup="dialog" aria-disabled="${favoritePending}"`+(favoriteSupported && !favoriteAdded ? '' : ' hidden')}) : ''}
     </div>
   </div>`;
 }
@@ -1173,13 +1171,18 @@ async function shareOption(action) {
   }
 }
 let invitePending = false;
+function inviteButton() {
+  return button('Пригласить друга','invite',{style:'btn secondary',disabled:!vkLaunch,attrs:'aria-haspopup="dialog"'});
+}
+
 async function inviteFriend() {
-  if (!vkLaunch || route.page !== 'home' || invitePending) return;
+  if (!vkLaunch || !['result','ratings'].includes(route.page) || invitePending) return;
   invitePending = true;
-  const desk = route;
+  const origin = route;
   try {
     const reply = await sendSocialMethod('VKWebAppShowInviteBox');
-    if (reply.data == null && !reply.cancelled && route === desk && !modal.open) {
+    if (reply.data == null && !reply.cancelled && route === origin && !modal.open &&
+        app.querySelector('[data-action="invite"]')) {
       showShareOptions(gameVkUrl,'Пригласить друга');
     }
   } finally {
@@ -1192,7 +1195,7 @@ function updateFavoriteButton() {
   const focused = document.activeElement === control;
   control.hidden = !favoriteSupported || favoriteAdded;
   control.setAttribute('aria-disabled',String(favoritePending));
-  if (focused && control.hidden) app.querySelector('[data-action="invite"]')?.focus({preventScroll:true});
+  if (focused && control.hidden) app.querySelector('#main')?.focus({preventScroll:true});
 }
 const favoriteSessionKey = () => storageKey+'-favorite-launch';
 async function prepareFavoriteButton() {
@@ -1323,7 +1326,10 @@ function results() {
    <div class="buttons">${r.mode==='normal'?button('Ещё партия','start',{id:'normal'}):button('К рабочему столу','home',{style:nextDay?'btn secondary':'btn primary'})}
    ${button('Открыть коллекцию','root',{id:'collection',style:'btn secondary'})}</div>
    ${r.mode==='normal'?button('К рабочему столу','home',{style:'btn secondary',icon:'archive'}):''}
-   ${vkLaunch ? button('Поделиться','share-result',{style:'btn social-action',attrs:'aria-haspopup="dialog"'}) : ''}</div>`;
+   ${vkLaunch ? `<div class="social-buttons">
+     ${button('Поделиться','share-result',{style:'btn secondary',attrs:'aria-haspopup="dialog"'})}
+     ${inviteButton()}
+   </div>` : ''}</div>`;
 }
 function hints() {
   if (!session || session.mode==='day') return;
@@ -1715,8 +1721,11 @@ function dailyRankLists(today, yesterday) {
   </div>`;
 }
 
-function friendsRankingButton() {
-  return button('Сравнить с друзьями в VK','vk-friends-ranking',{style:'btn secondary',disabled:!vkLaunch||openingVkLeaderboard});
+function friendsRankingActions() {
+  return `<div class="social-buttons ranking-social-buttons">
+    ${button('Сравнить с друзьями в VK','vk-friends-ranking',{style:'btn secondary',disabled:!vkLaunch||openingVkLeaderboard})}
+    ${inviteButton()}
+  </div>`;
 }
 
 const ratingsLesson = [
@@ -1724,7 +1733,10 @@ const ratingsLesson = [
     'Добро пожаловать в рейтинги! Здесь у нас своеобразная доска почёта. Даже несколько. Правда, мы не хотели разводить бюрократию с заполнением всяких разрешений, поэтому почти все они анонимные.',
     'Первый рейтинг — по репутации. Репутация растёт за правильные ответы, её нельзя купить. Поэтому это самый объективный рейтинг.',
   ],
-  ['Тут же можно посмотреть рейтинг с друзьями. Это единственный не анонимный рейтинг, потому что все юридические нюансы на себя благодушно взял ВКонтакте.'],
+  [
+    'Тут же можно посмотреть рейтинг с друзьями. Это единственный не анонимный рейтинг, потому что все юридические нюансы на себя благодушно взял ВКонтакте.',
+    'А чтобы позвать друзей в Архив, нажмите «Пригласить друга».',
+  ],
   ['А ещё есть рейтинг по настрою дня. Он показывает, кто лучше всего поработал за день. Можно сравнить рейтинг за вчера и за сегодня.'],
   ['А ещё у нас есть отдельный рейтинг меценатов Архива. Его можно найти в магазине, потому что места в нём покупаются за скрепки. Но с ним вы ознакомитесь сами.'],
 ];
@@ -1736,7 +1748,7 @@ function ratingsTraining() {
   let example='';
   if (step===0) example=`<section class="surface stack compact"><h2>Репутация · пример</h2>
     ${rankList(exampleRanks([[14,184],[27,162],[38,137]]))}</section>`;
-  if (step===1) example=`<div class="stack compact">${friendsRankingButton()}
+  if (step===1) example=`<div class="stack compact">${friendsRankingActions()}
     ${vkLaunch?'':'<p class="small subtle">Доступно в приложении ВКонтакте.</p>'}</div>`;
   if (step===2) example=`<section class="stack compact"><h2>Настрой дня · пример</h2>
     ${dailyRankLists(exampleRanks([[27,9],[14,7],[38,6]]),exampleRanks([[38,10],[27,8],[14,5]]))}</section>`;
@@ -1764,7 +1776,7 @@ function ratings() {
   const controls=tabs([['reputation','Репутация'],['day','Настрой дня']],current,'rating-tab','Рейтинг');
   if (databaseProgress) return `<div class="stack">${sectionHeading('Рейтинги',controls)}
     <p class="small subtle">Рейтинг друзей ведёт ВКонтакте по своим правилам. Общие рейтинги Архива анонимные. Участников обозначают служебные номера и игровые значки.</p>
-    ${vkLaunch && current==='reputation'?friendsRankingButton():''}
+    ${vkLaunch && current==='reputation'?friendsRankingActions():''}
     <p class="small subtle">${current==='reputation'?'Очки накапливаются без сброса.':'Суточный рейтинг обновляется в 00:00 МСК.'}</p>
     ${standingsError?note('Не удалось загрузить рейтинг','')+button('Повторить','rankings-retry'):
       !standings?'<p role="status">Загрузка рейтинга…</p>':
