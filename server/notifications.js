@@ -15,20 +15,20 @@ function launchRefusal(authorization) {
   return params.get('vk_are_notifications_enabled') === '0' ? Number(params.get('vk_ts')) : null;
 }
 
-async function sendVkNotifications(key, { message, destination, recipients }) {
+export async function sendVkNotifications(key, { message, recipients }) {
   const body = new URLSearchParams({
     v: '5.199',
     access_token: key,
     user_ids: recipients.join(','),
     message,
-    fragment: destination,
-    sending_mode: 'immediately',
   });
-  const response = await fetch('https://api.vk.ru/method/notifications.sendMessage', {
+  const response = await fetch('https://api.vk.ru/method/secure.sendNotification', {
     method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(7000),
   });
   if (!response.ok) throw Object.assign(new Error('VK не подтвердил приём уведомлений.'),{httpStatus:response.status});
-  return response.json();
+  const reply = await response.json();
+  if (!Array.isArray(reply?.response) || reply.error) return reply;
+  return { response: reply.response.map(user_id => ({ user_id, status: true })) };
 }
 
 const subscribed = row => ({
@@ -108,7 +108,7 @@ export async function createNotifications(database, now, { appId, serviceKey, se
     const text = typeof message === 'string' ? message.trim() : '';
     if (typeof id !== 'string' || !uuid.test(id) || !['desk', 'daily'].includes(destination) ||
         !text || [...text].length > 250 || /[\u0000-\u0008\u000b-\u001f\u007f]/u.test(text)) {
-      throw new RequestError(400, 'Напишите сообщение длиной от 1 до 250 символов и выберите экран.');
+      throw new RequestError(400, 'Проверьте параметры рассылки. Текст должен содержать от 1 до 250 символов.');
     }
     return database.transaction(async db => {
       const { rows: inserted } = await db.query(`

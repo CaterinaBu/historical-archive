@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { test } from 'node:test';
 import { openDatabase } from '../server/database.js';
 import { createArchiveServer } from '../server/index.js';
-import { createNotifications } from '../server/notifications.js';
+import { createNotifications, sendVkNotifications } from '../server/notifications.js';
 
 const appId = '54926343';
 const secret = 'notifications-test-secret';
@@ -14,6 +14,31 @@ const documents = {
   agreement: { url:'https://archive.example/terms.pdf', version:'v1' },
   privacy: { url:'https://archive.example/privacy.pdf', version:'v1' },
 };
+
+test('VK game notifications confirm only the recipients returned by the platform', async t => {
+  let reply = { response: [110, '120'] };
+  const fetch = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, 'https://api.vk.ru/method/secure.sendNotification');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.redirect, 'error');
+    assert.deepEqual(Object.fromEntries(options.body), {
+      v: '5.199',
+      access_token: serviceKey,
+      user_ids: '110,120,130',
+      message: 'Новое дело в архиве.',
+    });
+    return Response.json(reply);
+  });
+  const notification = { message: 'Новое дело в архиве.', destination: 'daily', recipients: ['110','120','130'] };
+  assert.deepEqual(await sendVkNotifications(serviceKey, notification), {
+    response: [{ user_id: 110, status: true }, { user_id: '120', status: true }],
+  });
+  reply = { response: [] };
+  assert.deepEqual(await sendVkNotifications(serviceKey, notification), { response: [] });
+  reply = { error: { error_code: 15 } };
+  assert.deepEqual(await sendVkNotifications(serviceKey, notification), reply);
+  assert.equal(fetch.mock.callCount(), 3);
+});
 
 async function fixture(t) {
   const database = await openDatabase({ directory:'memory://' });

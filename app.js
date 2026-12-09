@@ -2144,7 +2144,6 @@ async function setNotifications(enabled) {
   }
 }
 
-const notificationDestinations = { desk:'Рабочий стол', daily:'Игра дня' };
 const campaignDate = new Intl.DateTimeFormat('ru-RU',{ dateStyle:'short', timeStyle:'short' });
 
 async function openNotificationCampaigns() {
@@ -2185,12 +2184,6 @@ function composeNotification(draft = { id:crypto.randomUUID(), message:'', desti
         <textarea name="message" rows="4" required aria-describedby="notification-length">${e(draft.message)}</textarea>
       </label>
       <p id="notification-length" class="small subtle"></p>
-      <label class="field">Открыть по нажатию
-        <select name="destination">
-          ${Object.entries(notificationDestinations).map(([id,title]) =>
-            `<option value="${id}" ${id === draft.destination ? 'selected' : ''}>${e(title)}</option>`).join('')}
-        </select>
-      </label>
       <div class="buttons">
         ${button('К рассылкам','notification-campaigns',{style:'btn secondary'})}
         <button class="btn primary" type="submit">Предпросмотр</button>
@@ -2207,14 +2200,14 @@ function composeNotification(draft = { id:crypto.randomUUID(), message:'', desti
   updateLength();
   form.addEventListener('submit',event => {
     event.preventDefault();
-    previewNotification({ ...draft, message:input.value.trim(), destination:form.elements.destination.value });
+    previewNotification({ ...draft, message:input.value.trim() });
   });
 }
 
 function previewNotification(draft) {
   showDialog('notification-preview','Отправить подписчикам?',`
     <p class="note">${e(draft.message)}</p>
-    <p>По нажатию откроется «${e(notificationDestinations[draft.destination])}». Сообщение получат подписчики на новости и поздравления.</p>
+    <p>Подписчики на новости и поздравления смогут открыть игру кнопкой «Запустить» в уведомлении ВКонтакте.</p>
     <p class="small subtle" role="status"></p>
     <div class="buttons">
       <button class="btn secondary" type="button" data-edit-notification>Изменить</button>
