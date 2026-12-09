@@ -176,9 +176,6 @@ export function createQuiz(database, data, now = () => new Date(), analytics) {
       const date = dateFor(now);
       return database.transaction(connection => rankings(connection,playerId,date,dateString(asDayNumber(date)-1)));
     },
-    async setRankingVisibility(playerId, hidden) {
-      await database.query('UPDATE archive_players SET ranking_hidden = $2 WHERE id = $1', [playerId, hidden]);
-    },
     shop(playerId, id, command) {
       return database.transaction(async connection => {
         const player = await lockPlayer(connection,playerId);

@@ -27,7 +27,7 @@ async function sendVkNotifications(key, { message, destination, recipients }) {
   const response = await fetch('https://api.vk.ru/method/notifications.sendMessage', {
     method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(7000),
   });
-  if (!response.ok) throw new Error('VK не подтвердил приём уведомлений.');
+  if (!response.ok) throw Object.assign(new Error('VK не подтвердил приём уведомлений.'),{httpStatus:response.status});
   return response.json();
 }
 
@@ -53,6 +53,8 @@ export async function createNotifications(database, now, { appId, serviceKey, se
          SET last_visit = GREATEST(last_visit, $2),
              last_reminder = 0,
              time_zone = COALESCE($3, time_zone),
+             offer_blocked = offer_blocked OR COALESCE(changed_at < to_timestamp($4)
+               AND (reminders_since IS NOT NULL OR news_since IS NOT NULL), false),
              reminders_since = CASE WHEN changed_at < to_timestamp($4) THEN NULL ELSE reminders_since END,
              news_since = CASE WHEN changed_at < to_timestamp($4) THEN NULL ELSE news_since END
        WHERE player_id = $1
@@ -73,16 +75,32 @@ export async function createNotifications(database, now, { appId, serviceKey, se
     const timestamp = now();
     const optedIn = enabled ? timestamp : null;
     const { rows: [row] } = await database.query(`
-      INSERT INTO archive_notification_preferences (player_id, ${columns.join(', ')}, changed_at, last_visit, time_zone)
-      VALUES ($1, ${columns.map(() => '$2').join(', ')}, $3, $3, COALESCE($4, 'Europe/Moscow'))
+      INSERT INTO archive_notification_preferences (player_id, ${columns.join(', ')}, changed_at, last_visit, time_zone, offer_blocked)
+      VALUES ($1, ${columns.map(() => '$2').join(', ')}, $3, $3, COALESCE($4, 'Europe/Moscow'), true)
       ON CONFLICT (player_id) DO UPDATE
         SET ${updates.join(', ')},
             changed_at = GREATEST(archive_notification_preferences.changed_at, $3),
             time_zone = COALESCE($4, archive_notification_preferences.time_zone),
-            last_visit = GREATEST(archive_notification_preferences.last_visit, $3), last_reminder = 0
+            last_visit = GREATEST(archive_notification_preferences.last_visit, $3), last_reminder = 0, offer_blocked = true
       RETURNING reminders_since, news_since`,
     [player, optedIn, timestamp, timeZones.has(zone) ? zone : null]);
     return subscribed(row);
+  }
+
+  async function claimOffer(player, zone) {
+    const { rows } = await database.query(`
+      INSERT INTO archive_notification_preferences (player_id, changed_at, last_visit, time_zone, offer_shown_at)
+      SELECT $1, $2, $2, COALESCE($3,'Europe/Moscow'), $2
+       WHERE EXISTS (SELECT 1 FROM archive_quiz_rounds
+         WHERE player_id=$1 AND status='finished' OFFSET 1 LIMIT 1)
+      ON CONFLICT (player_id) DO UPDATE SET offer_shown_at = EXCLUDED.offer_shown_at
+       WHERE NOT archive_notification_preferences.offer_blocked
+         AND archive_notification_preferences.reminders_since IS NULL
+         AND archive_notification_preferences.news_since IS NULL
+         AND (archive_notification_preferences.offer_shown_at IS NULL
+           OR archive_notification_preferences.offer_shown_at <= $2::timestamptz - INTERVAL '72 hours')
+      RETURNING player_id`, [player, now(), timeZones.has(zone) ? zone : null]);
+    return {show:rows.length===1};
   }
 
   async function queue(command) {
@@ -128,7 +146,8 @@ export async function createNotifications(database, now, { appId, serviceKey, se
              count(*) FILTER (WHERE r.state = 'sent')::int AS sent,
              count(*) FILTER (WHERE r.state = 'rejected')::int AS rejected,
              count(*) FILTER (WHERE r.state = 'skipped')::int AS skipped,
-             count(*) FILTER (WHERE r.state = 'uncertain')::int AS uncertain
+             count(*) FILTER (WHERE r.state = 'uncertain')::int AS uncertain,
+             array_remove(array_agg(DISTINCT r.delivery_error), NULL) AS "deliveryErrors"
         FROM (SELECT * FROM archive_notification_campaigns WHERE app_id = $1 ORDER BY created_at DESC, id DESC LIMIT 10) c
         LEFT JOIN archive_notification_recipients r ON r.campaign_id = c.id
        GROUP BY c.id, c.message, c.created_at ORDER BY c.created_at DESC, c.id DESC`, [appId]);
@@ -141,14 +160,15 @@ export async function createNotifications(database, now, { appId, serviceKey, se
     let reply;
     try {
       reply = await sendNotifications(serviceKey, { ...notification, recipients: ids });
-    } catch {
-      console.warn('VK не подтвердил отправку уведомлений.');
-      return new Map();
+    } catch (error) {
+      const code=Number.isInteger(error?.httpStatus)?`HTTP ${error.httpStatus}`:null;
+      console.warn('VK не подтвердил отправку уведомлений.',code ?? 'Нет ответа.');
+      return new Map(ids.map(id => [id, {state:'uncertain',code}]));
     }
     if (!Array.isArray(reply?.response)) {
       if (Number.isInteger(reply?.error?.error_code)) {
         console.warn('VK отклонил отправку уведомлений. Код:', reply.error.error_code);
-        return new Map(ids.map(id => [id, 'rejected']));
+        return new Map(ids.map(id => [id, {state:'rejected',code:`API VK: ${reply.error.error_code}`}]));
       }
       return new Map();
     }
@@ -159,14 +179,19 @@ export async function createNotifications(database, now, { appId, serviceKey, se
       const id = String(item?.user_id);
       if (!requested.has(id)) continue;
       if ([1, 4].includes(item.error?.code)) disabled.push(requested.get(id));
-      if (item.status === true) statuses.set(id, 'sent');
-      else if (item.status === false || item.error) statuses.set(id, 'rejected');
+      if (item.status === true) statuses.set(id, {state:'sent'});
+      else if (item.status === false || item.error) {
+        const code=Number.isInteger(item.error?.code)?`Получатель: ${item.error.code}`:null;
+        statuses.set(id, {state:'rejected',code});
+      }
     }
     if (disabled.length) {
       await database.query(`
         UPDATE archive_notification_preferences SET reminders_since = NULL, news_since = NULL, changed_at = $2
          WHERE player_id = ANY($1::uuid[]) AND changed_at <= $2`, [disabled, attemptedAt]);
     }
+    const recipientErrors=[...new Set([...statuses.values()].map(status=>status.code).filter(Boolean))];
+    if (recipientErrors.length) console.warn('VK отклонил уведомления получателей.',recipientErrors.join(', '));
     return statuses;
   }
 
@@ -231,14 +256,15 @@ export async function createNotifications(database, now, { appId, serviceKey, se
     [appId, ...version, claimed.map(row => row.player_id), campaign.id]);
     const statuses = await deliver(campaign, recipients, attemptedAt);
     const eligible = new Map(recipients.map(row => [row.player_id, row.vk_user_id]));
-    const results = claimed.map(({ player_id }) => [
-      player_id, eligible.has(player_id) ? statuses.get(eligible.get(player_id)) ?? 'uncertain' : 'skipped',
-    ]);
+    const results = claimed.map(({ player_id }) => {
+      if (!eligible.has(player_id)) return {playerId:player_id,state:'skipped'};
+      return {playerId:player_id,...(statuses.get(eligible.get(player_id)) ?? {state:'uncertain'})};
+    });
     await database.query(`
-      UPDATE archive_notification_recipients r SET state = result.state
-        FROM unnest($2::uuid[], $3::text[]) AS result(player_id, state)
+      UPDATE archive_notification_recipients r SET state = result.state, delivery_error = result.code
+        FROM unnest($2::uuid[], $3::text[], $4::text[]) AS result(player_id, state, code)
        WHERE r.campaign_id = $1 AND r.player_id = result.player_id`,
-    [campaign.id, results.map(([id]) => id), results.map(([, state]) => state)]);
+    [campaign.id, results.map(result=>result.playerId), results.map(result=>result.state), results.map(result=>result.code ?? null)]);
     return claimed.length;
   }
 
@@ -258,5 +284,5 @@ export async function createNotifications(database, now, { appId, serviceKey, se
     return running;
   }
 
-  return { visit, consent, queue, overview, tick };
+  return { visit, consent, claimOffer, queue, overview, tick };
 }

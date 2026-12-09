@@ -167,6 +167,13 @@ body[data-platform=vk] #app.quiz-page{overscroll-behavior-y:auto}
 .option:hover:not(:disabled){border-color:var(--green);background:#f9f5e9}
 .option .tag{display:grid;place-items:center;min-width:30px;height:30px;border-radius:8px;background:#ece5d4;font-weight:700}
 .option.correct{background:#e5efe1;color:var(--success);border-color:#7e9f86}
+.option.expert-suggestion{background:#fbebbc;color:var(--ink);border-color:#af7c2c}
+.guide-pulse{box-shadow:0 0 0 3px #b27d34}
+@media(prefers-reduced-motion:no-preference){
+  .guide-pulse{animation:guide-pulse 1.3s ease-out 4}
+  @keyframes guide-pulse{50%{box-shadow:0 0 0 7px #b27d3452}}
+}
+.training-example{background:#eee5d0;border-bottom:3px solid #aa8554}
 .option.wrong{background:var(--red-light);color:var(--red);border-color:#bf8e7e}
 .option.removed{opacity:.57}
 .option strong{font-size:.83rem;margin-left:auto;flex:none}
@@ -332,9 +339,3 @@ dialog::backdrop{background:#202a23a8}
   .top-nav{margin-left:0}
   .top-nav .nav-button{font-size:.78rem;gap:4px;padding-inline:5px}
 }
-
-/* VK already removes the ad height from the viewport. Clip scrolling
-   controls at the clearance boundary instead of padding the scroll content. */
-body[data-platform=vk] #app[data-banner]{height:calc(100vh - 100px);height:calc(100dvh - 100px)}
-#app[data-banner=top]{position:relative;top:100px}
-#app[data-banner=bottom] .nav-wrap{bottom:100px}

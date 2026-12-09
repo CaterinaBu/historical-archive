@@ -132,8 +132,30 @@ test('manual messages honor the news subscription, duplicate submissions and VK 
   assert.deepEqual(await notifications.visit(disabledInVk),{reminders:false,news:false});
   const overview = await notifications.overview();
   assert.equal(overview.subscribers,2);
-  const { sent, skipped, rejected, uncertain, pending } = overview.campaigns[0];
+  const { sent, skipped, rejected, uncertain, pending, deliveryErrors } = overview.campaigns[0];
   assert.deepEqual({sent,skipped,rejected,uncertain,pending},{sent:1,skipped:1,rejected:1,uncertain:0,pending:0});
+  assert.deepEqual(deliveryErrors,['Получатель: 1']);
+});
+
+test('notification offer after two finished rounds is claimed once per account in 72 hours', async t => {
+  const { database, notifications, player, setDate } = await fixture(t);
+  const id=await player('310',[]);
+  const finishedRound=()=>database.query(`
+    INSERT INTO archive_quiz_rounds (player_id,id,mode,status,started_day,questions)
+    VALUES ($1,$2,'normal','finished','2026-12-01','[]')`,[id,randomUUID()]);
+  await finishedRound();
+  assert.deepEqual(await notifications.claimOffer(id),{show:false});
+  await finishedRound();
+  const simultaneous=await Promise.all([notifications.claimOffer(id),notifications.claimOffer(id)]);
+  assert.equal(simultaneous.filter(reply=>reply.show).length,1);
+  setDate('2026-12-04T11:59:59Z');
+  assert.deepEqual(await notifications.claimOffer(id),{show:false});
+  setDate('2026-12-04T12:00:00Z');
+  assert.deepEqual(await notifications.claimOffer(id),{show:true});
+  await notifications.consent(id,{topic:'all',enabled:true});
+  await notifications.consent(id,{topic:'all',enabled:false});
+  setDate('2026-12-08T12:00:00Z');
+  assert.deepEqual(await notifications.claimOffer(id),{show:false});
 });
 
 test('notification settings require a signed VK profile and only the configured owner can queue campaigns', async t => {

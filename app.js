@@ -44,7 +44,7 @@ const icons = {
 };
 const e = (value) => String(value ?? '').replace(/[&<>"']/g, character =>
   ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[character]));
-const nbsp = (value) => e(value).replace(/(^|[\s(«—])([а-яё]{1,2}|для|при|без|под|над|перед|через)(?= +\S) +/giu,'$1$2\u00a0');
+const nbsp = (value) => e(String(value ?? '').replace(/(?<![\p{L}\p{N}-])([а-яё]{1,2}|для|при|без|под|над|перед|через|после|около|между|возле|вокруг|мимо|внутри|вместо|кроме|против|вдоль|из-за|из-под)(?= +[^\s.,!?;:]) +/giu,'$1\u00a0'));
 const label = (value) => nbsp(value);
 const number = (value) => new Intl.NumberFormat('ru-RU').format(value);
 const icon = (name, small = false) => `<svg class="icon${small ? ' small-icon' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.folder}</svg>`;
@@ -97,7 +97,7 @@ let firstRoundAnalytics;
 let analyticsConsentTask;
 let notificationPreferences;
 let notificationConsentPending = false;
-let hasFinishedRound = false;
+let notificationOfferRound;
 const trackedStages = new Set();
 let deletionEnabled = false;
 let accountDeleted = false;
@@ -116,7 +116,6 @@ const closedDayNotices = new Map();
 let standings;
 let standingsLoading = false;
 let standingsError = false;
-let rankingVisibilityPending = false;
 let observedServerDay = moscowDay();
 
 let openingVkLeaderboard = false;
@@ -189,7 +188,9 @@ function completeTraining(section) {
 
 function finishSectionTraining(page) {
   const section=sectionTraining[page];
-  if (route.page!==page || state.trainingCompleted[section]) return;
+  if (route.page!==page) return;
+  if (route.trainingReplay) return back();
+  if (state.trainingCompleted[section]) return;
   completeTraining(section);
   save();
   setRoute({page},true);
@@ -268,7 +269,7 @@ async function refreshAccount() {
     if (receivedProgress === progressRevision && !quizRequestPending && !isPartyPage(route.page)) {
       const dayChanged = state.calendarDay !== progress.calendarDay;
       const scoreChanged = state.earned !== progress.earned || state.reputation !== progress.reputation ||
-        Boolean(todayResult()) !== Boolean(progress.dailyResult) || hasFinishedRound !== progress.hasFinishedRound;
+        Boolean(todayResult()) !== Boolean(progress.dailyResult);
       const shopChanged = state.paid !== progress.paid || state.donations !== progress.donations ||
         count(state.facts) !== count(progress.facts) || count(state.discovered) !== count(progress.discovered) ||
         Object.keys(hintInfo).some(id => state.inventory[id] !== (progress.inventory[id] ?? 0));
@@ -294,7 +295,6 @@ function applyDatabaseProgress(progress, notifyFinds = false) {
   progressRevision++;
   state.adRounds=progress.adRounds;
   bannerEligible=progress.bannerEligible===true;
-  hasFinishedRound=progress.hasFinishedRound===true;
   const { facts, discovered, earned, paid, inventory, donations, reputation, daily, yesterday, lastNormalResult, calendarDay } = progress;
   Object.assign(state, { facts, discovered, earned, paid, donations, reputation, daily, lastNormalResult, calendarDay,
     inventory:Object.assign({exclude:0,retry:0,expert:0},inventory),
@@ -598,6 +598,9 @@ function flushNotices() {
       `Итог за ${new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',timeZone:'UTC'}).format(calendarDay*86400000)}`;
     const text=route.page==='home'?'К рабочему столу':'Продолжить';
     showDialog('yesterday',title,note('Ваш результат',`Очки: ${number(score)}`)+button(text,'dismiss'));
+  } else if (route.page==='result' && notificationOfferRound && getResult()?.roundId===notificationOfferRound) {
+    notificationOfferRound=null;
+    void offerNotifications(route);
   }
 }
 function spend(cost) {
@@ -706,7 +709,6 @@ function home() {
       ${modeCard('Игра дня',todayResult()?'Готово. Открыть итог':'Одна личность. Одно дело в день','daily','', 'calendar')}
       ${modeCard('Ежедневная зарплата',(databaseProgress?serverDay.first:state.dayNumber===1)?'Со второго календарного дня':
         (databaseProgress?serverDay.salary:state.lastSalary===state.dayNumber)?'Сегодня начислена':'К выдаче','salary','', 'clip')}
-      ${notificationOffer()}
       <div class="surface stack compact">
         <h3>Восстановление архива</h3>
         <div class="ratio"><strong>${number(count(state.facts))}</strong> из ${number(count(DATA.facts))} фактов</div>
@@ -759,35 +761,37 @@ function trainingOptions(card, previous) {
   const needsHint = question.hint && !hintApplied;
   const options = question.options.map((option,index)=>{
     if (hintApplied && index===question.exclude) return '';
-    const correct = index===question.right && (answer===index || hintApplied && question.hint==='expert');
+    const correct = index===question.right && answer===index;
+    const suggested = answer===null && index===question.right && hintApplied && question.hint==='expert';
     const wrong = firstError===index || answer===index && !correct;
     return button(option,'training-answer',{
       id:index,
-      style:`option${correct?' correct':wrong?' wrong':''}`,
+      style:`option${correct?' correct':wrong?' wrong':suggested?' expert-suggestion guide-pulse':''}`,
       disabled:needsHint || answer!==null || firstError===index,
-      attrs:correct && answer===null ? `aria-label="${e(option)}. Мнение эксперта: верный ответ."` : '',
+      attrs:suggested ? `aria-label="${e(option)}. Мнение эксперта: верный ответ."` : '',
     });
   }).join('');
   const feedback = answer===null ? '' : answer===question.right ? question.feedbackCorrect : question.feedbackIncorrect;
   return `<div class="options">${options}</div>
-    ${needsHint ? button('Подсказки','training-hints',{style:'btn gold',icon:'info'}) : ''}
+    ${needsHint ? button('Подсказки','training-hints',{style:'btn gold guide-pulse',icon:'info'}) : ''}
     ${firstError!==null && answer===null ? note('Есть вторая попытка','Выберите другой ответ.','feedback bad') : ''}
     ${feedback ? speech({lines:[{speaker:question.speaker,text:feedback}]}) : ''}
-    <div class="buttons">${previous}${answer!==null?button('Продолжить','intro-next'):''}</div>`;
+    <div class="buttons">${previous}${answer!==null?button('Продолжить','intro-next',{style:'btn primary guide-pulse'}):''}</div>`;
 }
 
 function intro() {
   const step=introStep();
   const card=trainingCards[step];
+  const stepLabel=`Обучение · Пролог · ${step+1} из ${trainingCards.length}`;
   const previous=step>0?button('Предыдущая карточка','intro-prev',{style:'btn secondary',icon:'left'}):'';
   if (card.question) return `<div class="stack">
-    ${heading(card.question.text,'','Пролог · обучение')}${trainingOptions(card,previous)}
+    ${heading(card.question.text,'',stepLabel)}${trainingOptions(card,previous)}
   </div>`;
   const replay=route.page==='intro-replay';
   const end=step===trainingCards.length-1;
   const finishLabel=state.tutorialMode==='day'?'К Игре дня':state.tutorialMode==='normal'?'Начать партию':'К рабочему столу';
   const nextLabel=trainingCards[step+1]?.question?'К вопросу':'Следующая карточка';
-  return `<div class="stack">${heading(card.title,'',`Пролог · ${card.number} из ${trainingCards.length}`)}${speech(card)}
+  return `<div class="stack">${heading(card.title,'',stepLabel)}${speech(card)}
     <div class="buttons">${previous}
     ${button(end?(replay?'Вернуться к сюжету':finishLabel):nextLabel,end?(replay?'back':'intro-end'):'intro-next',{icon:'arrow'})}</div></div>`;
 }
@@ -809,11 +813,11 @@ function openTrainingHints() {
   const card=trainingCards[introStep()];
   const hint=card?.question?.hint;
   if (!hint || practiceFor(card).hintApplied) return;
-  showDialog('training-hints','Подсказки',Object.entries(hintInfo).map(([id,item])=>
+  showDialog('training-hints','Обучение · Подсказки',Object.entries(hintInfo).map(([id,item])=>
     `<div class="surface stack compact"><strong>${label(item.name)}</strong>
     <p class="small subtle">${label(item.desc)}</p>
     ${button(id===hint?'Применить бесплатно':'Пока недоступно','training-hint',
-      {id,disabled:id!==hint,style:id===hint?'btn primary':'btn secondary'})}</div>`
+      {id,disabled:id!==hint,style:id===hint?'btn gold guide-pulse':'btn secondary'})}</div>`
   ).join(''));
 }
 
@@ -822,7 +826,7 @@ function applyTrainingHint(id) {
   if (modalKey!=='training-hints' || card?.question?.hint!==id || practiceFor(card).hintApplied) return;
   closeDialog(false);
   savePractice(card,{hintApplied:true});
-  app.querySelector('[data-action="training-answer"]:enabled')?.focus({preventScroll:true});
+  (app.querySelector('.expert-suggestion') ?? app.querySelector('[data-action="training-answer"]:enabled'))?.focus({preventScroll:true});
 }
 
 function answerTraining(id) {
@@ -918,11 +922,12 @@ function question() {
     <div class="surface prompt stack compact">${name?`<span class="kicker">${label(name)}</span>`:''}<h1>${label(q.text)}</h1></div>
     <div class="options" aria-label="Варианты ответа">
       ${q.options.map((text,i) => {
-        const correct=(session.hints.expert || (final && session.feedback.correct)) && q.right===i;
+        const correct=final && session.feedback.correct && q.right===i;
+        const suggested=!final && session.hints.expert && q.right===i;
         const wrong=(session.wrong===i || (final && session.attempted===i && q.right!==i));
         const removed=session.removed===i;
-        const status=correct ? final?'Верно':'Подсказка' : wrong?'Ошибка':removed?'Исключён':'';
-        return `<button type="button" class="option ${correct?'correct':wrong?'wrong':removed?'removed':''}" data-action="answer" data-id="${i}" ${final||removed||wrong?'disabled':''}><span aria-hidden="true" class="tag">${['А','Б','В','Г'][i]}</span><span>${label(text)}</span>${status?`<strong>${status}</strong>`:''}</button>`;
+        const status=correct?'Верно':wrong?'Ошибка':removed?'Исключён':suggested?'Мнение эксперта':'';
+        return `<button type="button" class="option ${correct?'correct':wrong?'wrong':removed?'removed':suggested?'expert-suggestion':''}" data-action="answer" data-id="${i}" ${final||removed||wrong?'disabled':''}><span aria-hidden="true" class="tag">${['А','Б','В','Г'][i]}</span><span>${label(text)}</span>${status?`<strong>${status}</strong>`:''}</button>`;
       }).join('')}
     </div>
     ${final?note(session.feedback.title,session.feedback.text,`feedback ${session.feedback.correct?'good':'bad'}`):session.rewardRetry?note('Есть вторая попытка','Выберите другой ответ.','feedback bad'):session.hints.retry?note('Право на ошибку активно','') : ''}
@@ -1027,6 +1032,7 @@ function revealResult() {
   const {mode,day}=session;
   session=null;
   setRoute({page:'result',mode,day},true);
+  notificationOfferRound=getResult()?.roundId;
   flushNotices();
 }
 function exitConfirm() {
@@ -1391,31 +1397,44 @@ function categoryTile(category, image, seen, restored, total, interactive = true
 }
 
 function collectionTrainingProduct() {
-  return {2:'fact',3:'all'}[state.collectionTraining.step];
+  return {2:'fact',3:'all'}[collectionTrainingProgress().step];
+}
+
+function collectionTrainingProgress() {
+  return route.trainingReplay ? route : state.collectionTraining;
 }
 
 function canPracticeResearch() {
   const product=collectionTrainingProduct();
-  const {restored}=state.collectionTraining;
-  return route.page==='collection' && !state.trainingCompleted.collection &&
+  const {restored}=collectionTrainingProgress();
+  return route.page==='collection' && (route.trainingReplay || !state.trainingCompleted.collection) &&
     (product==='fact' && restored===0 || product==='all' && restored===1);
 }
 
-function collectionTrainingDossier(person, restored, controls = '') {
-  const facts=person.facts.map(([field,value],index)=>personFact(field,index<restored?value:null)).join('');
+function collectionTrainingDossier(person, restored, controls = '', selection = false) {
+  const firstFact=collectionTrainingProgress().firstFact ?? 0;
+  const facts=person.facts.map(([field,value],index)=>{
+    const visible=restored===person.facts.length || (restored===1 && index===firstFact);
+    return personFact(field,visible?value:null,selection?{
+      id:index,pressed:route.trainingFact===index,action:'collection-training-fact',
+    }:null);
+  }).join('');
   return dossier(person.id,person.name,person.portrait,restored,person.facts.length,facts,controls);
 }
 
 function collectionTraining() {
-  const {step,restored}=state.collectionTraining;
+  const {step,restored}=collectionTrainingProgress();
   const {category,icon:categoryIcon,cards,houdini,robertHoudin}=collectionLesson;
   const visibleFacts=step===2?Math.min(restored,1):restored;
   const canResearch=canPracticeResearch();
   const active=route.trainingResearch && canResearch;
   const product=collectionTrainingProduct();
+  const selectingFact=active && product==='fact';
+  const factSelected=Number.isInteger(route.trainingFact);
   const research=active? `<div class="research-controls" role="group" aria-label="Учебное исследование">
+    ${selectingFact?`<p class="small subtle">${factSelected?'Факт выбран.':'Выберите закрытый факт для справки.'}</p>`:''}
     ${Object.entries(researchProducts).map(([id,item])=>button(id===product?`${item.name} · бесплатно`:item.name,'collection-training-research',{
-      id,style:id===product?'btn gold':'btn secondary',disabled:id!==product,
+      id,style:id===product?'btn gold':'btn secondary',disabled:id!==product || (selectingFact && !factSelected),
     })).join('')}</div>` : canResearch ? button('Исследовать','collection-training-open',{
       style:'person-research training-target',attrs:'aria-expanded="false"',
     }) : '';
@@ -1423,21 +1442,23 @@ function collectionTraining() {
     step<4 ? `<section class="stack compact" aria-label="Учебная категория «Фокусники»">
       <h2>${label(category)}</h2>
       <div class="person-grid">${collectionTrainingDossier(houdini,houdini.facts.length)}
-      ${step>1 ? collectionTrainingDossier(robertHoudin,visibleFacts,research) : ''}</div></section>` : '';
+      ${step>1 ? collectionTrainingDossier(robertHoudin,visibleFacts,research,selectingFact) : ''}</div></section>` : '';
   return `<div class="stack collection-training">${heading('Коллекция','',`Обучение · ${step+1} из ${cards.length}`)}
     ${speech({lines:cards[step]})}
     ${example}
     <div class="buttons">
       ${step>0?button('Предыдущая карточка','collection-training-prev',{style:'btn secondary',icon:'left'}):''}
-      ${button(step===cards.length-1?'К коллекции':'Следующая карточка','collection-training-next',{icon:'arrow',disabled:canResearch})}
+      ${button(step===cards.length-1?(route.trainingReplay?'К сюжету':'К коллекции'):'Следующая карточка','collection-training-next',{icon:'arrow',disabled:canResearch})}
     </div></div>`;
 }
 
 function moveCollectionTraining(direction) {
-  if (route.page!=='collection' || state.trainingCompleted.collection || (direction>0 && canPracticeResearch())) return;
-  const step=state.collectionTraining.step+direction;
+  if (route.page!=='collection' || (!route.trainingReplay && state.trainingCompleted.collection) ||
+      (direction>0 && canPracticeResearch())) return;
+  const step=collectionTrainingProgress().step+direction;
   if (step<0) return;
   if (step===collectionLesson.cards.length) return finishSectionTraining('collection');
+  if (route.trainingReplay) return setRoute({...route,step,trainingResearch:false,trainingFact:null},true);
   state.collectionTraining.step=step;
   save(false);
   setRoute({page:'collection'},true);
@@ -1446,20 +1467,33 @@ function moveCollectionTraining(direction) {
 function openCollectionTrainingResearch() {
   if (!canPracticeResearch()) return;
   nextLocal({trainingResearch:true});
-  app.querySelector('[data-action="collection-training-research"]:enabled')?.focus();
+  app.querySelector('[data-action="collection-training-fact"], [data-action="collection-training-research"]:enabled')?.focus();
+}
+
+function selectCollectionTrainingFact(id) {
+  const index=Number(id);
+  if (!canPracticeResearch() || !route.trainingResearch || collectionTrainingProduct()!=='fact' ||
+      !Number.isInteger(index) || !collectionLesson.robertHoudin.facts[index]) return;
+  nextLocal({trainingFact:index},'collection-training-fact');
 }
 
 function applyCollectionTrainingResearch(product) {
   if (!canPracticeResearch() || !route.trainingResearch || product!==collectionTrainingProduct()) return;
-  state.collectionTraining.restored=product==='fact'?1:collectionLesson.robertHoudin.facts.length;
-  save(false);
-  nextLocal({trainingResearch:false});
-  announces(product==='fact'?'Открыт первый факт.':'Открыты все факты.');
+  if (product==='fact' && !Number.isInteger(route.trainingFact)) return;
+  const patch=product==='fact'
+    ? {restored:1,firstFact:route.trainingFact}
+    : {restored:collectionLesson.robertHoudin.facts.length};
+  if (!route.trainingReplay) {
+    Object.assign(state.collectionTraining,patch);
+    save(false);
+  }
+  nextLocal({...(route.trainingReplay ? patch : {}),trainingResearch:false,trainingFact:null});
+  announces(product==='fact'?'Выбранный факт восстановлен.':'Открыты все факты.');
   app.querySelector('[data-action="collection-training-next"]')?.focus();
 }
 
 function collection() {
-  if (!state.trainingCompleted.collection) return collectionTraining();
+  if (route.trainingReplay || !state.trainingCompleted.collection) return collectionTraining();
   const current=route.tab || 'people';
   const gallery=`<div class="gallery" aria-label="30 архивных находок">${Object.entries(DATA.finds).map(([id,item])=>
     state.finds[id]?`<div class="find-slot"><button type="button" class="find" data-action="find" data-id="${id}" aria-describedby="find-rule-${id}">${photo(id)}<strong>${label(item.title)}</strong></button><span class="find-rule" id="find-rule-${id}" role="tooltip">${label(item.rule)}</span></div>`:
@@ -1481,7 +1515,7 @@ function personFact(field, value, select = null) {
   if (value!==null) return `<li class="person-fact"><strong>${label(field)}</strong><span>${label(value)}</span></li>`;
   const locked=`<strong>${label(field)}</strong><span class="masked-fact"><span class="visually-hidden">Факт закрыт</span>${icon('lock',true)}<span class="mask" aria-hidden="true"></span></span>`;
   return select
-    ? `<li class="person-fact fact-choice"><button type="button" class="fact-select" data-action="select-fact" data-id="${select.id}" aria-pressed="${select.pressed}">${locked}</button></li>`
+    ? `<li class="person-fact fact-choice"><button type="button" class="fact-select" data-action="${select.action ?? 'select-fact'}" data-id="${select.id}" aria-pressed="${select.pressed}">${locked}</button></li>`
     : `<li class="person-fact">${locked}</li>`;
 }
 function dossier(id, name, portrait, restored, total, facts, controls) {
@@ -1566,17 +1600,20 @@ function storyTraining() {
     {speaker:'zinaida',text:'Вы уже могли видеть игровые диалоги. Так вот все они хранятся здесь. Даже рассортированы по историям. Так будет проще понять, что здесь происходит. А происходит… Ох, голова кругом!'},
   ];
   return `<div class="stack reading-layout">${heading('Сюжет','','Обучение')}${speech({lines})}
-    <div class="buttons">${button('К сюжетным линиям','story-training-end',{icon:'arrow'})}</div></div>`;
+    <div class="buttons">${button(route.trainingReplay?'К сюжету':'К сюжетным линиям','story-training-end',{icon:'arrow'})}</div></div>`;
 }
 
 function story() {
-  if (!state.trainingCompleted.story) return storyTraining();
+  if (route.trainingReplay || !state.trainingCompleted.story) return storyTraining();
   const open=count(state.openChapters);
   const prologueStatus=state.started?'Пролог · перечитать':state.tutorial?'Пролог · продолжить':'Пролог · начать';
   const finaleStatus=state.finaleRead?'Финал · перечитать':'Финал · готов к чтению';
   return `<div class="stack">${heading('Сюжет','Десять историй о том, что случилось в архиве.')}
     <div class="chapter-grid">
     ${listItem(DATA.story.prologue.title,prologueStatus,state.started?'read-prologue':'intro','','story')}
+    ${Object.entries(sectionTraining).map(([page,section])=>
+      listItem(`Обучение · ${titleFor(page)}`,state.trainingCompleted[section]?'Повторить':'Начать',
+        'section-training',page,'story')).join('')}
     ${DATA.story.storylines.map(line=>{
       const opened=line.chapters.filter(ch=>state.openChapters[ch.id]).length;
       return listItem(line.title,`${storyProgress[line.id].category} · открыто ${opened}/30`,'line',line.id,'story');
@@ -1673,7 +1710,7 @@ function personalScore(score) {
 }
 
 async function loadRankings() {
-  if (!databaseProgress || standingsLoading || rankingVisibilityPending) return;
+  if (!databaseProgress || standingsLoading) return;
   standingsLoading = true;
   standingsError = false;
   try {
@@ -1683,26 +1720,7 @@ async function loadRankings() {
     console.error(error);
   } finally {
     standingsLoading = false;
-    if (['ratings','patrons','settings'].includes(route.page)) render(false);
-  }
-}
-
-async function changeRankingVisibility() {
-  if (!standings || standingsLoading || standingsError || rankingVisibilityPending) return;
-  rankingVisibilityPending = true;
-  render();
-  try {
-    standings = await quizProgress.setRankingVisibility(!standings.hidden);
-    announces(standings.hidden ? 'Вы скрыты в общих рейтингах.' : 'Вы снова отображаетесь в общих рейтингах.');
-  } catch {
-    showDialog('ranking-visibility-error','Не удалось изменить участие',
-      '<p>Откройте настройки заново, чтобы проверить текущий выбор.</p>'+button('Закрыть','dismiss'));
-  } finally {
-    rankingVisibilityPending = false;
-    if (route.page === 'settings') {
-      render();
-      if (!modal.open) app.querySelector('[data-action="ranking-visibility"]')?.focus({preventScroll:true});
-    }
+    if (['ratings','patrons'].includes(route.page)) render(false);
   }
 }
 
@@ -1740,38 +1758,42 @@ const ratingsLesson = [
   ['А ещё есть рейтинг по настрою дня. Он показывает, кто лучше всего поработал за день. Можно сравнить рейтинг за вчера и за сегодня.'],
   ['А ещё у нас есть отдельный рейтинг меценатов Архива. Его можно найти в магазине, потому что места в нём покупаются за скрепки. Но с ним вы ознакомитесь сами.'],
 ];
-const exampleRanks = rows => rows.map(([employee,score],i)=>({place:i+1,name:`Сотрудник №${employee}`,score}));
+const exampleRanks = rows => rows.map(([employee,score],i)=>({
+  place:i+1,name:employee===null?null:`Сотрудник №${employee}`,isSelf:employee===null,score,
+}));
 
 function ratingsTraining() {
-  const step=state.ratingsTrainingStep;
+  const step=route.trainingReplay ? route.step : state.ratingsTrainingStep;
   const last=step===ratingsLesson.length-1;
   let example='';
-  if (step===0) example=`<section class="surface stack compact"><h2>Репутация · пример</h2>
-    ${rankList(exampleRanks([[14,184],[27,162],[38,137]]))}</section>`;
-  if (step===1) example=`<div class="stack compact">${friendsRankingActions()}
+  if (step===0) example=`<section class="stack compact"><h2>Репутация · пример</h2>
+    ${rankList(exampleRanks([[14,184],[27,162],[null,150],[38,137]]))}</section>`;
+  if (step===1) example=`<div class="stack compact"><h2>Рейтинг друзей</h2>${friendsRankingActions()}
     ${vkLaunch?'':'<p class="small subtle">Доступно в приложении ВКонтакте.</p>'}</div>`;
   if (step===2) example=`<section class="stack compact"><h2>Настрой дня · пример</h2>
-    ${dailyRankLists(exampleRanks([[27,9],[14,7],[38,6]]),exampleRanks([[38,10],[27,8],[14,5]]))}</section>`;
+    ${dailyRankLists(exampleRanks([[27,9],[null,8],[14,7],[38,6]]),exampleRanks([[38,10],[27,8],[null,7],[14,5]]))}</section>`;
   return `<div class="stack reading-layout ratings-training">${heading('Рейтинги','',`Обучение · ${step+1} из ${ratingsLesson.length}`)}
-    ${speech({lines:ratingsLesson[step].map(text=>({speaker:'viktor',text}))})}${example}
+    ${speech({lines:ratingsLesson[step].map(text=>({speaker:'viktor',text}))})}
+    ${example?`<div class="training-example surface stack compact">${example}</div>`:''}
     <div class="buttons">
       ${step>0?button('Предыдущая карточка','ratings-training-prev',{style:'btn secondary',icon:'left'}):''}
-      ${button(last?'К рейтингам':'Следующая карточка','ratings-training-next',{icon:'arrow'})}
+      ${button(last?(route.trainingReplay?'К сюжету':'К рейтингам'):'Следующая карточка','ratings-training-next',{icon:'arrow'})}
     </div></div>`;
 }
 
 function moveRatingsTraining(direction) {
-  if (route.page!=='ratings' || state.trainingCompleted.rankings) return;
-  const step=state.ratingsTrainingStep+direction;
+  if (route.page!=='ratings' || (!route.trainingReplay && state.trainingCompleted.rankings)) return;
+  const step=(route.trainingReplay ? route.step : state.ratingsTrainingStep)+direction;
   if (step<0) return;
   if (step===ratingsLesson.length) return finishSectionTraining('ratings');
+  if (route.trainingReplay) return setRoute({...route,step},true);
   state.ratingsTrainingStep=step;
   save(false);
   setRoute(route,true);
 }
 
 function ratings() {
-  if (!state.trainingCompleted.rankings) return ratingsTraining();
+  if (route.trainingReplay || !state.trainingCompleted.rankings) return ratingsTraining();
   const current=route.tab || 'reputation';
   const controls=tabs([['reputation','Репутация'],['day','Настрой дня']],current,'rating-tab','Рейтинг');
   if (databaseProgress) return `<div class="stack">${sectionHeading('Рейтинги',controls)}
@@ -2059,18 +2081,24 @@ async function showAnalyticsReport() {
 const receivesNotifications = () => notificationPreferences?.reminders || notificationPreferences?.news;
 const notificationSnoozeMs = 3 * 24 * 60 * 60 * 1000;
 
-function notificationOffer() {
-  if (!notificationPreferences || !state.started || !hasFinishedRound ||
-      receivesNotifications() || state.notificationsPromptDisabled ||
-      Date.now() < state.notificationsPromptAfter) return '';
-  return `<section class="surface stack compact">
-    <strong>Уведомления от Архива</strong>
-    <p class="small subtle">Можем изредка напоминать об игре и делиться новостями во ВКонтакте.</p>
-    <div class="buttons">
-      ${button('Разрешить уведомления','enable-notifications',{disabled:notificationConsentPending})}
-      ${button('Позже','dismiss-notification-offer',{style:'btn secondary',disabled:notificationConsentPending})}
-    </div>
-  </section>`;
+function canOfferNotifications(resultRoute) {
+  return route===resultRoute && !modal.open && !document.hidden && !bridgeHidden &&
+    !accountDeleted && !quizRequestPending && !notificationConsentPending && notificationPreferences &&
+    bannerEligible && !receivesNotifications() && !state.notificationsPromptDisabled &&
+    Date.now() >= state.notificationsPromptAfter;
+}
+
+async function offerNotifications(resultRoute) {
+  if (!canOfferNotifications(resultRoute)) return;
+  try {
+    if (!await window.vkBridge?.supportsAsync?.('VKWebAppAllowNotifications') || !canOfferNotifications(resultRoute)) return;
+    const {show}=await quizProgress.claimNotificationOffer();
+    if (!show || !canOfferNotifications(resultRoute)) return;
+    showDialog('notification-offer','Уведомления от Архива',`
+      ${speech({lines:[{speaker:'alice',text:'Хотите, чтобы я иногда напоминала об игре и рассказывала новости Архива? Тогда разрешите уведомления во ВКонтакте. Их можно отключить в настройках.'}]})}
+      <div class="buttons">${button('Разрешить уведомления','enable-notifications')}
+      ${button('Позже','dismiss',{style:'btn secondary'})}</div>`);
+  } catch {}
 }
 
 function notificationSettings() {
@@ -2086,6 +2114,7 @@ function notificationSettings() {
 
 async function setNotifications(enabled) {
   if (!notificationPreferences || notificationConsentPending || accountDeleted) return;
+  const fromOffer=modalKey==='notification-offer';
   notificationConsentPending = true;
   render();
   try {
@@ -2093,6 +2122,7 @@ async function setNotifications(enabled) {
       const { data, cancelled } = await sendSocialMethod('VKWebAppAllowNotifications');
       if (data?.result !== true) {
         if (!cancelled) announces('ВКонтакте не подтвердил разрешение на уведомления.');
+        if (cancelled && fromOffer && modalKey==='notification-offer') closeDialog();
         return;
       }
     }
@@ -2105,6 +2135,7 @@ async function setNotifications(enabled) {
       await sendSocialMethod('VKWebAppDenyNotifications');
     }
     announces(enabled ? 'Уведомления включены.' : 'Уведомления отключены.');
+    if (fromOffer && modalKey==='notification-offer') closeDialog();
   } catch (error) {
     announces(error.status === 401 ? 'Откройте игру заново из ВКонтакте.' : 'Не удалось сохранить настройку уведомлений. Попробуйте снова.');
   } finally {
@@ -2129,7 +2160,9 @@ async function openNotificationCampaigns() {
       ${campaign.pending ? ` · В очереди ${number(campaign.pending)}` : ''}
       ${campaign.rejected ? ` · Отклонено VK ${number(campaign.rejected)}` : ''}
       ${campaign.skipped ? ` · Пропущено ${number(campaign.skipped)}` : ''}
-      ${campaign.uncertain ? ` · Нет подтверждения ${number(campaign.uncertain)}` : ''}</p></article>`).join('');
+      ${campaign.uncertain ? ` · Нет подтверждения ${number(campaign.uncertain)}` : ''}</p>
+      ${campaign.deliveryErrors?.length?`<p class="small subtle">Коды ответа VK · ${e(campaign.deliveryErrors.join(' · '))}</p>`:''}
+      </article>`).join('');
     showDialog('notifications','Рассылки',`
       <p>Подписчиков на новости и поздравления — ${number(subscribers)}.</p>
       <div class="buttons">
@@ -2219,13 +2252,6 @@ function settings() {
     <label class="setting volume"><span>Громкость музыки</span><input type="range" min="0" max="100" value="${state.musicVolume}" data-volume="musicVolume"></label>
     <label class="setting volume"><span>Громкость эффектов</span><input type="range" min="0" max="100" value="${state.effectsVolume}" data-volume="effectsVolume"></label>
    </section>${notificationSettings()}
-   ${databaseProgress ? `<section class="surface stack">
-    <h2>Участие в общих рейтингах</h2>
-    ${standingsError ? button('Обновить настройку','rankings-retry',{style:'btn secondary'}) : standings ?
-      button(standings.hidden?'Участвовать анонимно':'Выйти из общих рейтингов','ranking-visibility',
-        {style:'btn secondary',disabled:standingsLoading || rankingVisibilityPending}) :
-      '<p role="status">Загружаем настройку…</p>'}
-   </section>` : ''}
    ${firstRoundAnalytics && (firstRoundAnalytics.enabled || firstRoundAnalytics.eligible && !state.started) ? `
     <section class="surface stack"><h2>Аналитика первой партии</h2>
       <p class="small subtle">${label('В общую статистику попадают только этапы первой партии. При отключении записи аналитики удаляются.')}</p>
@@ -2417,8 +2443,6 @@ const actions = { double:doubleReward,
   'notification-campaigns':openNotificationCampaigns,
   'enable-notifications':()=>setNotifications(true),
   'disable-notifications':()=>setNotifications(false),
-  'dismiss-notification-offer':()=>{state.notificationsPromptAfter=Date.now()+notificationSnoozeMs;save(false);render();},
-  'ranking-visibility':changeRankingVisibility,
   'compose-notification':()=>composeNotification(),
   'analytics-setting':()=>updateAnalyticsConsent(!firstRoundAnalytics?.enabled),
   'confirm-delete-player':confirmAccountDeletion, 'delete-player':deleteAccount,
@@ -2435,7 +2459,7 @@ const actions = { double:doubleReward,
     closeDialog();
   },
   reputation:()=>openRoot('ratings',{tab:'reputation'}),
-  settings:()=>{go('settings');void refreshAccount();void loadRankings();}, intro:id=>{
+  settings:()=>{go('settings');void refreshAccount();}, intro:id=>{
     if (['normal','day'].includes(id) || !state.tutorial) state.tutorialMode=id || null;
     save(false);
     go('intro');
@@ -2472,6 +2496,7 @@ const actions = { double:doubleReward,
   'collection-training-prev':()=>moveCollectionTraining(-1),
   'collection-training-next':()=>moveCollectionTraining(1),
   'collection-training-open':openCollectionTrainingResearch,
+  'collection-training-fact':selectCollectionTrainingFact,
   'collection-training-research':applyCollectionTrainingResearch,
   'collection-tab':id=>{nextLocal({tab:id},'collection-tab');if (id==='finds') void refreshAccount();},
   category:id=>go('category',{id}),
@@ -2489,6 +2514,11 @@ const actions = { double:doubleReward,
   research, 'buy-research':buyResearch,
   find:id=>{earnedFind('28');save();showDialog('find',DATA.finds[id].title,
     findDialogContent(id)+button('Закрыть','dismiss',{style:'btn secondary'}));},
+  'section-training':page=>{
+    if (!Object.hasOwn(sectionTraining,page)) return;
+    if (!state.trainingCompleted[sectionTraining[page]]) return openRoot(page);
+    go(page,{trainingReplay:true,step:0,restored:0,firstFact:0});
+  },
   'story-training-end':()=>finishSectionTraining('story'),
   line:id=>go('line',{id}),
   chapter:id=>go('chapter',{id,card:0}),

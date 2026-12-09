@@ -30,8 +30,7 @@ export async function displayAd(bridge,format) {
   return result;
 }
 
-// VK owns the banner rectangle in resize mode. Keep controls out of the
-// adjacent 100px even when the desk scrolls. Never reserve room on no-fill.
+// VK resizes the viewport for the banner without an extra inset in the game.
 export function bannerPosition({home,eligible,blocked,desktop,width,height,active}) {
   if (!home || !eligible || blocked || width<320 || height<(active?480:590)) return null;
   return desktop?'bottom':'top';

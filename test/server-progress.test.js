@@ -348,23 +348,18 @@ test('VK launch data identifies an account across sessions and rejects a differe
     await api(server, `quiz/${id}/answer`, { method: 'POST', body: { position: 0, choice: 0 }, ...other, status: 404 });
 
     await database.query('UPDATE archive_players SET donations = 1 WHERE id = $1',[restored.settingsProfile]);
-    const visibility = (hidden, status = 200) =>
-      api(server,'rankings/visibility',{...launchA,method:'PUT',body:{hidden},status});
+    await api(server,'rankings/visibility',{...launchA,method:'PUT',body:{hidden:true},status:404});
     const visible = (await api(server,'rankings',other)).payload;
     const playerName = visible.reputation.find(row => row.score === 10).name;
-    await visibility('true',400);
-    const removed = (await visibility(true)).payload;
+    await database.query('UPDATE archive_players SET ranking_hidden = true WHERE id = $1',[restored.settingsProfile]);
+    const removed = (await api(server,'rankings',launchA)).payload;
     assert.equal(removed.hidden,true);
-    assert.deepEqual((await visibility(true)).payload,removed);
     const others = (await api(server,'rankings',other)).payload;
     for (const list of ['reputation','today','yesterday','patrons']) {
       assert.ok(!removed[list].some(row => row.isSelf));
       assert.ok(!others[list].some(row => row.name === playerName));
     }
     assert.equal((await api(server,'progress',launchB)).payload.reputation,10);
-    const reinstated = (await visibility(false)).payload;
-    assert.equal(reinstated.hidden,false);
-    assert.equal(reinstated.reputation.find(row => row.isSelf).name,playerName);
   } finally {
     await server?.close();
     await database.close();

@@ -159,6 +159,9 @@ async function handleApi(request, response, url, quiz, vk) {
     if (vk.notifications && request.method === 'PUT' && path === '/api/notifications') {
       return json(response,200,await vk.notifications.consent(player,await readJson(request)));
     }
+    if (vk.notifications && request.method === 'POST' && path === '/api/notifications/offer') {
+      return json(response,200,await vk.notifications.claimOffer(player,url.searchParams.get('zone')));
+    }
     if (loadProgress) return json(response, 200, {
       ...await quiz.progress(player), communitySupport:vk.communitySupport, paymentAdmin:vk.admin.allowed(userId),
       paymentMode:vk.orders.mode(userId), settingsProfile:player, legalDocuments:legal?.documents, deletionEnabled:Boolean(vk.deletion),
@@ -197,12 +200,6 @@ async function handleApi(request, response, url, quiz, vk) {
     return json(response, 200, { score: await vk.leaderboard.sync(player) });
   }
   if (request.method === 'GET' && path === '/api/rankings') return json(response, 200, await quiz.rankings(player));
-  if (request.method === 'PUT' && path === '/api/rankings/visibility') {
-    const { hidden } = (await readJson(request)) ?? {};
-    if (typeof hidden !== 'boolean') throw new RequestError(400, 'Выберите, показывать ли вас в рейтингах.');
-    await quiz.setRankingVisibility(player, hidden);
-    return json(response, 200, await quiz.rankings(player));
-  }
   if (request.method === 'POST' && path === '/api/day-entry') return json(response, 200, await quiz.dayEntry(player));
   if (request.method === 'POST' && path === '/api/day-notice') {
     const { kind, day } = (await readJson(request)) ?? {};
