@@ -416,6 +416,66 @@ function nextLocal(patch, focusAction = '') {
   render(false);
   if (focusAction) app.querySelector(`[data-action="${focusAction}"][aria-pressed="true"]`)?.focus({preventScroll:true});
 }
+
+async function enableDesktopWheelHandoff() {
+  const bridge = window.vkBridge;
+  const scrollTopMethod = 'VKWebAppScrollTop';
+  const scrollMethod = 'VKWebAppScroll';
+  try {
+    if (!await bridge?.supportsAsync?.(scrollMethod) ||
+        !Number.isFinite((await bridge.send(scrollTopMethod))?.scrollTop)) return;
+  } catch {
+    return;
+  }
+
+  let pending = 0;
+  let pendingRoute;
+  let scrolling = false;
+
+  async function scrollVk() {
+    scrolling = true;
+    try {
+      while (pending) {
+        const origin = pendingRoute;
+        const { scrollTop } = await bridge.send(scrollTopMethod);
+        if (!Number.isFinite(scrollTop)) throw new Error('VK scroll position unavailable');
+        if (origin !== pendingRoute) continue;
+        const delta = pending;
+        pending = 0;
+        if (route !== origin || modal.open) continue;
+        const top = Math.max(0, Math.round(scrollTop + delta));
+        if (top !== scrollTop) await bridge.send(scrollMethod, {top,speed:0});
+      }
+    } catch {
+      pending = 0;
+      app.removeEventListener('wheel',handoff);
+    } finally {
+      scrolling = false;
+    }
+  }
+
+  function handoff(event) {
+    if (modal.open || !event.cancelable || event.defaultPrevented || event.ctrlKey ||
+        event.metaKey || event.shiftKey) return;
+    const units = [1,16,app.clientHeight][event.deltaMode] ?? 1;
+    const delta = event.deltaY * units;
+    if (!delta || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
+    const end = app.scrollHeight - app.clientHeight;
+    const forward = delta > 0;
+    const available = Math.max(0, forward ? end - app.scrollTop : app.scrollTop);
+    if (Math.abs(delta) <= available) return;
+
+    event.preventDefault();
+    app.scrollTop = forward ? end : 0;
+    if (pendingRoute !== route) pending = 0;
+    pendingRoute = route;
+    pending += delta - Math.sign(delta) * available;
+    if (!scrolling) void scrollVk();
+  }
+
+  app.addEventListener('wheel',handoff,{passive:false});
+}
+
 function back() {
   if (modal.open) {closeDialog(); return;}
   if (route.page === 'question') {if(session.finished) revealResult(); else exitConfirm(); return;}
@@ -2636,6 +2696,7 @@ export async function startArchive(key, onStorageError, initialProgress) {
 
   archiveReady = true;
   render();
+  if (document.body.dataset.vkLayout === 'desktop') void enableDesktopWheelHandoff();
   void prepareFavoriteButton();
   promptForAudio();
   syncMoscowDay();
