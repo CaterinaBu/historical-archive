@@ -2361,7 +2361,7 @@ function about() {
      <p>${label('Музыка «Walking Along», Kevin MacLeod (incompetech.com). В игре фрагмент зациклен с плавным переходом.')}</p>
      <p>Источник · https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100020<br>Лицензия CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/</p>
    </div>
-   <form class="surface stack compact" id="password"><label class="field">Служебный доступ<input type="text" name="secret" maxlength="32" autocomplete="off" required></label>
+   <form class="surface stack compact" id="password"><label class="field">Архивный шифр<input type="text" name="secret" maxlength="32" autocomplete="off" required></label>
    <button class="btn secondary" type="submit">Проверить пароль</button><p id="password-status" class="small" role="status"></p></form>
    ${button('Не нажимать','secret-button',{style:'btn danger secret-button'})}
    ${legalDocuments ? `<section class="surface stack compact"><h2>Документы</h2>
