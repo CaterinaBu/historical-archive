@@ -556,7 +556,7 @@ function promptForAudio() {
     <div class="stack compact first-audio-options">${audioCheckbox('music','Музыка',true)}${audioCheckbox('effects','Звуковые эффекты',false)}</div>
     ${firstRoundAnalytics?.eligible && !firstRoundAnalytics.enabled && !state.started ? `<div class="stack compact">
       <label class="setting">${label('Разрешаю аналитику первой партии')}<input type="checkbox" name="analytics"></label>
-      <p class="small subtle">${label('Это по желанию. Собираем только этапы прохождения для общей статистики. Отключить можно в настройках.')}</p>
+      <p class="small subtle">${label('Это по желанию. Собираем только этапы прохождения для общей статистики. Чтобы отключить аналитику, откройте «Настройки» по значку шестерёнки вверху экрана и нажмите «Отключить аналитику».')}</p>
     </div>` : ''}
     ${button('Продолжить','confirm-audio')}`);
 }
@@ -2156,7 +2156,7 @@ async function offerNotifications(resultRoute) {
     if (!show || !canOfferNotifications(resultRoute)) return;
     notificationOfferShown = true;
     showDialog('notification-offer','Уведомления от Архива',`
-      ${speech({lines:[{speaker:'alice',text:'Хотите, чтобы я иногда напоминала об игре и рассказывала новости Архива? Тогда разрешите уведомления во ВКонтакте. Их можно отключить в настройках.'}]})}
+      ${speech({lines:[{speaker:'alice',text:'Хотите, чтобы я иногда напоминала об игре и рассказывала новости Архива? Тогда разрешите уведомления во ВКонтакте. Чтобы отключить их, откройте «Настройки» по значку шестерёнки вверху экрана и нажмите «Отключить уведомления».'}]})}
       <div class="buttons">${button('Разрешить уведомления','enable-notifications')}
       ${button('Позже','dismiss',{style:'btn secondary'})}</div>`);
   } catch {}

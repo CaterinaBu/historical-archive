@@ -35,6 +35,9 @@ function showLegalDocuments(documents, proceed, message = '') {
     text.append(link,suffix);
   }
 
+  const guidance = document.createElement('p');
+  guidance.className = 'small subtle';
+  guidance.textContent = 'После входа откройте «Настройки» по значку шестерёнки вверху экрана. Там можно отключить добровольные разрешения.';
   const status = document.createElement('p');
   status.setAttribute('role','status');
   status.className = 'small';
@@ -43,7 +46,7 @@ function showLegalDocuments(documents, proceed, message = '') {
   submit.className = 'btn primary';
   submit.type = 'submit';
   submit.textContent = 'Принять и продолжить';
-  form.append(status,submit);
+  form.append(guidance,status,submit);
   main.append(form);
   app.replaceChildren(main);
   title.focus();
