@@ -1,4 +1,5 @@
 import { dailyQuestionRecords, dailyValuePools, displayField, factValueKeys, normalize, filmDetails, filmExclusions, standardQuestionText } from './daily.js';
+import { starterAlternativeIds, starterQuestionGroups } from './content/starter-quiz.js';
 
 export function sample(items, limit, random = Math.random) {
   const copy = [...items];
@@ -62,20 +63,45 @@ export function createQuizBank(data) {
     return { ...question, text: standardQuestionText(data, question), distractors };
   });
 
-  function withRandomOptions(question, random) {
+  const questionsById = new Map(questions.map(question => [question.id, question]));
+  const starterGroups = starterQuestionGroups.map(group => group.map(([id, related]) => {
+    const question = questionsById.get(id);
+    if (!question) throw new Error(`Unknown starter question ${id}`);
+    const outside = distractorsFor(question, starterAlternativeIds);
+    if (outside.length < 3 || (related && !question.distractors.includes(related))) {
+      throw new Error(`Invalid starter answers for ${id}`);
+    }
+    return { fact: question.fact, question, outside, related };
+  }));
+
+  function withRandomOptions(question, random, alternatives = sample(question.distractors, 3, random)) {
     const { distractors, ...record } = question;
-    const ids = sample([record.person, ...sample(distractors, 3, random)], 4, random);
+    const ids = sample([record.person, ...alternatives], 4, random);
     return { ...record, optionIds: ids, options: ids.map(id => data.people[id].name), right: ids.indexOf(record.person) };
   }
 
-  function start(restored, random = Math.random) {
-    const unopened = questions.filter(question => !restored[question.fact]);
+  function prioritizeUnopened(pool, restored, random) {
+    const unopened = pool.filter(item => !restored[item.fact]);
     const selected = sample(unopened, 10, random);
     if (selected.length < 10) {
-      const opened = questions.filter(question => restored[question.fact]);
+      const opened = pool.filter(item => restored[item.fact]);
       selected.push(...sample(opened, 10 - selected.length, random));
     }
-    return selected.map(question => withRandomOptions(question, random));
+    return selected;
+  }
+
+  function start(restored, random = Math.random, completedNormalRounds) {
+    const starters = starterGroups[completedNormalRounds];
+    if (!starters) {
+      return prioritizeUnopened(questions, restored, random)
+        .map(question => withRandomOptions(question, random));
+    }
+    return prioritizeUnopened(starters, restored, random)
+      .map(({ question, outside, related }) => {
+        const alternatives = sample(outside, related ? 2 : 3, random);
+        if (related) alternatives.push(related);
+        return withRandomOptions(question, random, alternatives);
+      });
   }
 
   return { factValues, start };

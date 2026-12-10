@@ -32,7 +32,7 @@ const root = new URL('../', import.meta.url);
 const browserFiles = new Set([
   'index.html', 'app.js', 'ads.js', 'bootstrap.js', 'audio.js', 'daily.js', 'questions.js', 'progress-api.js', 'publication.js', 'styles.css',
   'content/load.js', 'content/finds.js', 'content/profile-rules.js', 'content/shop-rules.js', 'content/collection-training.js',
-  'content/vk-friends-consent.js',
+  'content/vk-friends-consent.js', 'content/starter-quiz.js',
   ...archiveContentPaths,
 ]);
 const contentTypes = {

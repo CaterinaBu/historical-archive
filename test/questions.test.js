@@ -3,6 +3,7 @@ import { access, readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createArchiveContent } from '../content/load.js';
 import { collectionLesson } from '../content/collection-training.js';
+import { starterQuestionGroups } from '../content/starter-quiz.js';
 import { dailyQuestionRecords, dailyValuePools, displayField, factValueKeys, filmDetails, filmExclusions, normalize } from '../daily.js';
 import { createQuizBank } from '../questions.js';
 
@@ -79,6 +80,26 @@ test('every figure in the daily quiz has four distinct options per fact', () => 
       const variants = [answer, ...primary, ...fallback].map(normalize);
       assert.ok(variants.length >= 4, person);
       assert.equal(new Set(variants).size, variants.length, person);
+    }
+  }
+});
+
+test('starter rounds keep ten recognizable questions with increasingly similar answers', () => {
+  const firstQuestionIds = new Set(starterQuestionGroups[0].map(([id]) => id));
+  const secondQuestionIds = new Set(starterQuestionGroups[1].map(([id]) => id));
+  assert.ok([...firstQuestionIds].every(id => !secondQuestionIds.has(id)));
+  for (const [stage, pool] of [firstQuestionIds, secondQuestionIds].entries()) {
+    const allRestored = Object.fromEntries(Object.keys(data.facts).map(id => [id, true]));
+    for (const restored of [{}, allRestored]) {
+      const questions = quiz.start(restored, () => 0.25, stage);
+      assert.equal(new Set(questions.map(question => question.fact)).size, 10);
+      for (const question of questions) {
+        assert.ok(pool.has(question.id));
+        assert.equal(new Set(question.options).size, 4);
+        assert.equal(question.optionIds[question.right], question.person);
+        assert.equal(data.people[question.person].category, 'Писатели');
+        assert.equal(question.optionIds.filter(id => data.people[id].category === 'Писатели').length, stage + 1);
+      }
     }
   }
 });

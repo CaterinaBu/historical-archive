@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createDailyQuiz, createQuizBank, sample } from '../questions.js';
 import { displayField, scienceKey } from '../daily.js';
 import { audioDefaults, balanceFinds, collectionFinds, trainingSections } from '../content/profile-rules.js';
+import { starterInventory } from '../content/shop-rules.js';
 import { addDailyScore, rankings, yesterdayResult } from './rankings.js';
 import { RequestError } from './request-error.js';
 import { applyShopOperation } from './shop.js';
@@ -12,6 +13,7 @@ const asDayNumber = date => Date.parse(`${date}T00:00:00Z`) / 86400000;
 const dateString = day => new Date(day * 86400000).toISOString().slice(0, 10);
 const publicQuestion = ({ text, options }) => ({ text, options });
 const allTraining = JSON.stringify(Object.fromEntries(trainingSections.map(section => [section, true])));
+const initialInventory = JSON.stringify(starterInventory);
 
 async function lockPlayer(connection, playerId, required = true) {
   const { rows: [player] } = await connection.query(
@@ -199,11 +201,13 @@ export function createQuiz(database, data, now = () => new Date(), analytics) {
       if (!profile) throw new RequestError(401, 'Тестовая сессия закончилась. Откройте игру заново.');
       return profile;
     },
-    createPlayer: playerId => database.query('INSERT INTO archive_players (id) VALUES ($1)', [playerId]),
+    createPlayer: playerId => database.query(
+      'INSERT INTO archive_players (id, inventory) VALUES ($1, $2::jsonb)', [playerId, initialInventory]),
     async vkPlayer(appId, userId, create, connection = database) {
       if (create) {
-        await connection.query(`INSERT INTO archive_players (id, vk_app_id, vk_user_id) VALUES ($1, $2, $3)
-          ON CONFLICT (vk_app_id, vk_user_id) DO NOTHING`, [randomUUID(), appId, userId]);
+        await connection.query(`INSERT INTO archive_players (id, vk_app_id, vk_user_id, inventory)
+          VALUES ($1, $2, $3, $4::jsonb) ON CONFLICT (vk_app_id, vk_user_id) DO NOTHING`,
+        [randomUUID(), appId, userId, initialInventory]);
       }
       const { rows: [player] } = await connection.query(
         'SELECT id FROM archive_players WHERE vk_app_id = $1 AND vk_user_id = $2', [appId, userId],
@@ -223,7 +227,13 @@ export function createQuiz(database, data, now = () => new Date(), analytics) {
         const result = mode === 'day' && !existing ? await completedDaily(connection, playerId, date) : null;
         if (result) return { result, progress: await readProgress(connection,playerId,date) };
         const person = mode === 'day' ? (existing?.questions[0].person ?? await dailyTask(connection,date,daily)) : null;
-        const questions = existing?.questions ?? (person ? daily.questions(person) : bank.start(player.facts));
+        let questions = existing?.questions;
+        if (!questions && person) questions = daily.questions(person);
+        if (!questions) {
+          const { rows } = await connection.query(`SELECT 1 FROM archive_quiz_rounds
+            WHERE player_id = $1 AND mode = 'normal' AND status = 'finished' LIMIT 2`, [playerId]);
+          questions = bank.start(player.facts, undefined, rows.length);
+        }
         if (!existing) {
           await connection.query(`UPDATE archive_quiz_rounds SET status = 'abandoned'
             WHERE player_id = $1 AND status = 'active'`, [playerId]);

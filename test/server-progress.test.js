@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { openDatabase } from '../server/database.js';
 import { createArchiveServer } from '../server/index.js';
+import { starterQuestionGroups } from '../content/starter-quiz.js';
 import { vkFriendsConsentVersion } from '../content/vk-friends-consent.js';
 
 async function launch(database, now, vk) {
@@ -127,6 +128,7 @@ test('VK progress requires the current documents and records each accepted versi
     assert.equal(uncreated.count,0);
     await Promise.all([accept(versions),accept(versions)]);
     const {payload:progress} = await api(server,'progress',{authorization});
+    assert.deepEqual(progress.inventory, { exclude:3, retry:3, expert:3 });
     assert.equal(progress.legalDocuments.privacy.version,'v1');
     const {rows:[first]} = await database.query('SELECT * FROM archive_legal_acceptances');
     assert.equal(first.player_id,progress.settingsProfile);
@@ -232,7 +234,8 @@ test('ordinary quiz preserves partial progress and credits a completed round onc
   try {
     database = await openDatabase({ directory });
     server = await launch(database, now);
-    const { cookie } = await api(server, 'progress');
+    const { cookie, payload:initialProgress } = await api(server, 'progress');
+    assert.deepEqual(initialProgress.inventory, { exclude:3, retry:3, expert:3 });
     const secondPlayer = await api(server, 'progress');
     const start = (id, player = cookie) => api(server, `quiz/${id}`, { method: 'PUT', cookie: player });
     const answer = (id, position, choice, status = 200, player = cookie) => api(server, `quiz/${id}/answer`, {
@@ -244,6 +247,11 @@ test('ordinary quiz preserves partial progress and credits a completed round onc
     assert.equal(round.questions.length, 10);
     assert.deepEqual(Object.keys(round.questions[0]), ['text', 'options']);
     const firstQuestions = await questionsFromDatabase(database, first);
+    const firstIds = new Set(starterQuestionGroups[0].map(([id]) => id));
+    assert.ok(firstQuestions.every(question => firstIds.has(question.id)));
+    const { payload:hint } = await api(server, `shop/${randomUUID()}`, { method:'PUT', cookie,
+      body:{kind:'apply',hint:'expert',roundId:first,position:0} });
+    assert.equal(hint.progress.inventory.expert, 2);
     await answer(first, 0, 4, 400);
     await answer(first, 1, 0, 409);
     await answer(first, 0, 0, 404, secondPlayer.cookie);
@@ -263,6 +271,7 @@ test('ordinary quiz preserves partial progress and credits a completed round onc
     const full = randomUUID();
     await start(full);
     const fullQuestions = await questionsFromDatabase(database, full);
+    assert.ok(fullQuestions.every(question => firstIds.has(question.id)));
     assert.ok(fullQuestions.every(question => question.fact !== firstQuestions[0].fact));
     for (let position = 0; position < 9; position++) {
       const { payload } = await answer(full, position, fullQuestions[position].right);
@@ -294,6 +303,7 @@ test('ordinary quiz preserves partial progress and credits a completed round onc
     assert.equal(restored.reputation, 10);
     assert.equal(restored.daily, 0);
     assert.equal(restored.yesterday, 10);
+    assert.deepEqual(restored.inventory, { exclude:3, retry:3, expert:2 });
     assert.deepEqual(restored.lastNormalResult, firstReply.payload.result);
     assert.ok(['10', '25'].every(id => restored.finds[id]));
     assert.equal(restored.finds['01'],undefined);
@@ -301,6 +311,21 @@ test('ordinary quiz preserves partial progress and credits a completed round onc
     const { payload: other } = await api(server, 'progress', { cookie: secondPlayer.cookie });
     assert.deepEqual(other.facts, {});
     assert.equal(other.earned, 0);
+    const nextRound = randomUUID();
+    await start(nextRound);
+    const secondIds = new Set(starterQuestionGroups[1].map(([id]) => id));
+    const secondQuestions = await questionsFromDatabase(database, nextRound);
+    assert.ok(secondQuestions.every(question => secondIds.has(question.id)));
+    for (const [position, question] of secondQuestions.entries()) {
+      await answer(nextRound, position, question.right);
+    }
+    const thirdRound = randomUUID();
+    await start(thirdRound);
+    const thirdQuestions = await questionsFromDatabase(database, thirdRound);
+    const dataset = JSON.parse(await readFile(new URL('../data/historical_archive_data.json', import.meta.url), 'utf8'));
+    const categories = new Map(dataset.persons.map(person => [person.id, person.categoryId]));
+    assert.ok(thirdQuestions.every(question =>
+      question.optionIds.every(id => categories.get(id) === categories.get(question.person))));
   } finally {
     await server?.close();
     await database?.close();
@@ -656,7 +681,7 @@ test('shop transactions synchronize the wallet, constrain hints, and cannot doub
     const hint = (kind,hint,position = 0) => ({kind,hint,roundId:round,position});
     const excluded = await shop(hint('apply','exclude'));
     assert.notEqual(excluded.removed,questions[0].right);
-    assert.equal(excluded.progress.inventory.exclude,0);
+    assert.equal(excluded.progress.inventory.exclude,3);
     await answer(round,0,excluded.removed,409);
     await shop(hint('apply','exclude'),{status:409});
     await shop(hint('apply','retry'));

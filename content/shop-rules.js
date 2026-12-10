@@ -4,6 +4,8 @@ export const hintInfo = {
   expert: { name:'Мнение эксперта', desc:'Покажет верный вариант.', before:150, now:225 },
 };
 
+export const starterInventory = { exclude:3, retry:3, expert:3 };
+
 export const researchProducts = {
   fact: { name:'Справка из архива', price:500, hint:'Открывает один выбранный закрытый факт.' },
   all: { name:'Комплексная экспертиза', price:3000, hint:'Открывает все оставшиеся факты этой личности. Выбирать факт не нужно.' },

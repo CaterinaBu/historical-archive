@@ -6,7 +6,7 @@ import { createDailyQuiz, createQuizBank, sample } from './questions.js';
 import { quizProgress } from './progress-api.js';
 import { describeResult, makeStoryImage } from './publication.js';
 import { audioDefaults, balanceFinds, collectionFinds, localFindIds, trainingSections } from './content/profile-rules.js';
-import { packs, hintInfo, researchProducts } from './content/shop-rules.js';
+import { packs, hintInfo, researchProducts, starterInventory } from './content/shop-rules.js';
 import { vkFriendsConsentText, vkFriendsConsentVersion } from './content/vk-friends-consent.js';
 import { collectionLesson } from './content/collection-training.js';
 
@@ -86,9 +86,9 @@ const initialState = (today = moscowDay()) => ({
   collectionTraining:{step:0, restored:0},
   ratingsTrainingStep:0,
   dayNumber:1, calendarDay:today, observedMoscowDay:today, lastSalary:0, salaryJoke:null, pendingYesterday:null,
-  earned:0, paid:0, reputation:0, daily:0, playedToday:false, dailyYesterday:null, donations:0, pendingChapters:[], inventory:{exclude:0,retry:0,expert:0},
+  earned:0, paid:0, reputation:0, daily:0, playedToday:false, dailyYesterday:null, donations:0, pendingChapters:[], inventory:{...starterInventory},
   discovered:{}, facts:{}, finds:{}, openChapters:{}, readChapters:{}, finaleAvailable:false,
-  finaleRead:false, dayResults:{}, lastNormalResult:null, audioConfigured:false, ...audioDefaults, absence:0,
+  finaleRead:false, dayResults:{}, lastNormalResult:null, completedNormalRounds:0, audioConfigured:false, ...audioDefaults, absence:0,
 });
 let storageKey;
 let handleStorageError;
@@ -849,8 +849,11 @@ function intro() {
   </div>`;
   const replay=route.page==='intro-replay';
   const end=step===trainingCards.length-1;
+  const showStarterHints=end && !replay &&
+    Object.entries(starterInventory).every(([id, quantity]) => state.inventory[id] === quantity);
   const finishLabel=state.tutorialMode==='day'?'К Игре дня':state.tutorialMode==='normal'?'Начать партию':'К рабочему столу';
   return `<div class="stack">${heading(card.title,'',stepLabel)}${speech(card)}
+    ${showStarterHints ? note('В запасе по три подсказки каждого вида','Чтобы применить их, нажмите «Подсказки» во время вопроса.') : ''}
     <div class="buttons">${previous}
     ${button(end?(replay?'Вернуться к сюжету':finishLabel):'Дальше',end?(replay?'back':'intro-end'):'intro-next',{icon:end?'arrow':null})}</div></div>`;
 }
@@ -934,7 +937,8 @@ function start(mode) {
     });
     return;
   }
-  session={mode,day:activeDay(),questions:mode==='day'?dailyQuiz.questions(dailyPerson()):quizBank.start(state.facts),index:0,correct:0,newPeople:0,newFacts:0,
+  const questions=mode==='day'?dailyQuiz.questions(dailyPerson()):quizBank.start(state.facts, undefined, state.completedNormalRounds);
+  session={mode,day:activeDay(),questions,index:0,correct:0,newPeople:0,newFacts:0,
     attempted:null,wrong:null,feedback:null,hints:{},removed:null, retryUsed:false};
   go('question');
 }
@@ -1084,7 +1088,10 @@ function commitResult() {
   state.daily+=result.correct;
   state.playedToday=true;
   if (result.mode==='day') {state.dayResults[session.day]=result;earnedFind('19');}
-  if(result.mode==='normal') state.lastNormalResult=result;
+  if (result.mode==='normal') {
+    state.lastNormalResult=result;
+    state.completedNormalRounds++;
+  }
   checkMoney();
   session.finished=true;
 }
@@ -2678,6 +2685,9 @@ export async function startArchive(key, onStorageError, initialProgress) {
       const {accountChanges:pending,tutorialResponse:previousAnswer,
         notificationPromptDismissed,notificationsPromptAfter,notificationsPromptDisabled,...cached}=JSON.parse(raw);
       state = {...state,...cached};
+      if (!databaseProgress && cached.completedNormalRounds === undefined && cached.lastNormalResult) {
+        state.completedNormalRounds = 2;
+      }
       const firstQuestion=trainingCards.find(card=>card.question);
       if (Number.isInteger(previousAnswer) && firstQuestion?.question.options[previousAnswer] !== undefined &&
           !state.tutorialPractice[firstQuestion.id]) {
