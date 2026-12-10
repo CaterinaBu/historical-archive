@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -35,6 +36,62 @@ async function questionsFromDatabase(database, round) {
   const { rows: [row] } = await database.query('SELECT questions FROM archive_quiz_rounds WHERE id = $1', [round]);
   return row.questions;
 }
+
+test('API rate limits are per VK account and oversized bodies return 413', async t => {
+  const database = await openDatabase({ directory:'memory://' });
+  const appId = '54926343';
+  const secret = 'request-limits-test-key';
+  const date = new Date();
+  let requestTime = 0;
+  const server = await launch(database, () => date, {appId,secret,requestClock:() => requestTime});
+  t.after(async () => {
+    await server.close();
+    await database.close();
+  });
+  const authorizationFor = userId => {
+    const params = `vk_app_id=${appId}&vk_ts=${Math.floor(date.getTime()/1000)}&vk_user_id=${userId}`;
+    const signature = createHmac('sha256',secret).update(params).digest('base64url');
+    return `Bearer ${params}&sign=${signature}`;
+  };
+  const authorization = authorizationFor('1001');
+  const request = (path, options = {}) => fetch(server.url+'/api/'+path, {
+    ...options, headers:{Authorization:authorization, ...options.headers},
+  });
+
+  const oversized = await request('profile', {
+    method:'PATCH', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({extra:'я'.repeat(600)}),
+  });
+  assert.equal(oversized.status,413);
+  assert.deepEqual(await oversized.json(),{error:'Запрос слишком длинный.'});
+
+  const chunked = await new Promise((resolve,reject) => {
+    const stream = httpRequest(server.url+'/api/day-entry', {
+      method:'POST', headers:{Authorization:authorization},
+    }, response => {
+      let body = '';
+      response.setEncoding('utf8');
+      response.on('data', chunk => { body += chunk; });
+      response.on('end', () => resolve({status:response.statusCode,body:JSON.parse(body)}));
+      response.on('error', reject);
+    });
+    stream.on('error', reject);
+    stream.write('a'.repeat(800));
+    stream.end('b'.repeat(800));
+  });
+  assert.deepEqual(chunked,{status:413,body:{error:'Запрос слишком длинный.'}});
+
+  const responses = await Promise.all(Array.from({length:100}, () => request('admin/payments')));
+  const limited = responses.filter(response => response.status === 429);
+  assert.ok(limited.length > 0);
+  assert.equal(limited[0].headers.get('Retry-After'),'1');
+  assert.match((await limited[0].json()).error,/Слишком много запросов/);
+  const other = await request('progress',{headers:{Authorization:authorizationFor('1002')}});
+  assert.equal(other.status,200);
+  requestTime += 1000;
+  const recovered = await request('progress');
+  assert.equal(recovered.status,200);
+});
 
 test('VK progress requires the current documents and records each accepted version pair once', async () => {
   const database = await openDatabase({ directory:'memory://' });
@@ -392,7 +449,7 @@ test('daily game survives Moscow midnight and credits each account and day once'
     return receipt;
   };
   try {
-    server = await launch(database,() => date,{appId,secret});
+    server = await launch(database,() => date,{appId,secret,requestClock:() => date.getTime()});
     await Promise.all(['1001','1002','1003'].map(user => request(user,'progress')));
     const {settingsProfile} = await request('1002','progress');
     const alias = (await request('1002','rankings')).reputation.find(row => row.isSelf).name;

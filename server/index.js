@@ -18,6 +18,7 @@ import { createNotifications } from './notifications.js';
 import { enforceDataRetention } from './retention.js';
 import { createQuiz } from './quiz.js';
 import { RequestError } from './request-error.js';
+import { createRequestRateLimit, readRequestBody } from './request-limits.js';
 import { createVkLaunchVerifier } from './vk-launch.js';
 import { createVkLeaderboard, publishVkScore } from './vk-leaderboard.js';
 
@@ -45,24 +46,17 @@ function json(response, status, payload) {
   response.end(JSON.stringify(payload));
 }
 
-async function readJson(request, maxBytes = 1024) {
+function readJson(request, body) {
   if (request.headers['content-type'] !== 'application/json') throw new RequestError(415, 'Ожидается JSON.');
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of request) {
-    size += chunk.length;
-    if (size > maxBytes) throw new RequestError(413, 'Запрос слишком длинный.');
-    chunks.push(chunk);
-  }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(body);
   } catch {
     throw new RequestError(400, 'Запрос не удалось прочитать.');
   }
 }
 
-async function readAnswer(request) {
-  const { position, choice } = (await readJson(request)) ?? {};
+function readAnswer(payload) {
+  const { position, choice } = payload ?? {};
   if (!Number.isSafeInteger(position) || position < 0 || !Number.isInteger(choice) || choice < 0 || choice >= 4) {
     throw new RequestError(400, 'Номер вопроса или ответа вне диапазона.');
   }
@@ -83,8 +77,7 @@ function validAudio(audio, full = false) {
   });
 }
 
-async function readProfile(request) {
-  const payload = await readJson(request);
+function readProfile(payload) {
   if (!isRecord(payload)) throw new RequestError(400, 'Неверные данные профиля.');
   const { finds = [], audio = {}, initialAudio = null, training = [] } = payload;
   if (!Array.isArray(finds) || finds.length > localFindIds.size + 1 ||
@@ -99,8 +92,8 @@ async function readProfile(request) {
     training: Object.fromEntries(training.map(section => [section, true])) };
 }
 
-async function readShopCommand(request) {
-  const { kind,hint,roundId,position,product,personId,fact,sum } = (await readJson(request)) ?? {};
+function readShopCommand(payload) {
+  const { kind,hint,roundId,position,product,personId,fact,sum } = payload ?? {};
   const knownHint = typeof hint === 'string' && Object.hasOwn(hintInfo,hint);
   if (kind === 'buy' && knownHint) return { kind,hint };
   if (['apply','rush'].includes(kind) && knownHint && typeof roundId === 'string' && roundIdPattern.test(roundId) &&
@@ -113,15 +106,19 @@ async function readShopCommand(request) {
   throw new RequestError(400, 'Проверьте параметры покупки или перевода.');
 }
 
-async function handleApi(request, response, url, quiz, vk) {
+async function handleApi(request, response, url, quiz, vk, checkRequestRate) {
   const path = url.pathname;
   const loadProgress = request.method === 'GET' && path === '/api/progress';
   let player;
   if (vk && path==='/api/vk/orders' && request.method==='POST')
     return json(response,200,await vk.orders.notify(request));
+  const userId = vk?.verify(request.headers.authorization);
+  checkRequestRate(vk ? userId ?? 'unsigned' : 'local');
+  if (vk && !userId) throw new RequestError(401, 'Откройте игру заново из ВКонтакте.');
+  const campaign = request.method === 'POST' && path === '/api/admin/notifications';
+  const body = await readRequestBody(request, campaign ? 4096 : 1024);
+  const payload = () => readJson(request, body);
   if (vk) {
-    const userId = vk.verify(request.headers.authorization);
-    if (!userId) throw new RequestError(401, 'Откройте игру заново из ВКонтакте.');
     if(path.startsWith('/api/admin/')) {
       if(!vk.verify(request.headers.authorization,900)) throw new RequestError(401,'Откройте игру заново для доступа к управлению.');
       if (request.method === 'GET' && path === '/api/admin/first-round-analytics' && vk.analytics) {
@@ -131,7 +128,7 @@ async function handleApi(request, response, url, quiz, vk) {
       if (path === '/api/admin/notifications' && vk.notifications) {
         if (!vk.admin.allowed(userId)) throw new RequestError(403,'Нет доступа.');
         if (request.method === 'GET') return json(response,200,await vk.notifications.overview());
-        if (request.method === 'POST') return json(response,202,await vk.notifications.queue(await readJson(request, 4096)));
+        if (request.method === 'POST') return json(response,202,await vk.notifications.queue(payload()));
         throw new RequestError(405,'Метод не поддерживается.');
       }
       return json(response,200,await vk.admin.handle(userId,request.method,url));
@@ -144,7 +141,7 @@ async function handleApi(request, response, url, quiz, vk) {
     }
     const legal = vk.legal;
     if (request.method === 'POST' && path === '/api/legal/accept' && legal) {
-      const accepted = await legal.accept(connection => quiz.vkPlayer(vk.appId,userId,true,connection),await readJson(request));
+      const accepted = await legal.accept(connection => quiz.vkPlayer(vk.appId,userId,true,connection),payload());
       if (!accepted) return json(response,409,{error:'Документы обновились. Ознакомьтесь с новыми версиями.',legalDocuments:legal.documents});
       return json(response,200,{accepted:true});
     }
@@ -157,7 +154,7 @@ async function handleApi(request, response, url, quiz, vk) {
       return json(response,428,{error:'Откройте игру заново и ознакомьтесь с актуальными документами.',legalDocuments:legal.documents});
     }
     if (vk.notifications && request.method === 'PUT' && path === '/api/notifications') {
-      return json(response,200,await vk.notifications.consent(player,await readJson(request)));
+      return json(response,200,await vk.notifications.consent(player,payload()));
     }
     if (vk.notifications && path === '/api/notifications/offer') {
       if (request.method === 'POST') {
@@ -190,9 +187,9 @@ async function handleApi(request, response, url, quiz, vk) {
   if (!player) throw new RequestError(401, 'Откройте игру, чтобы начать тестовую сессию.');
   if (vk?.analytics && request.method === 'POST') {
     if (path === '/api/first-round-analytics/consent')
-      return json(response,200,await vk.analytics.consent(player,(await readJson(request))?.enabled));
+      return json(response,200,await vk.analytics.consent(player,payload()?.enabled));
     if (path === '/api/first-round-analytics/event')
-      return json(response,200,await vk.analytics.event(player,(await readJson(request)) ?? {}));
+      return json(response,200,await vk.analytics.event(player,payload() ?? {}));
   }
   if (vk && request.method==='GET' && /^\/api\/orders\/[1-9]\d*$/.test(path))
     return json(response,200,await vk.orders.status(player,path.split('/').pop()));
@@ -200,20 +197,20 @@ async function handleApi(request, response, url, quiz, vk) {
   if (vk && ad && request.method==='POST')
     return json(response,200,await quiz.ad(player,ad[1],ad[2],request.headers['x-ad-ticket']));
   const shop = path.match(shopRoute);
-  if (request.method === 'PUT' && shop) return json(response, 200, await quiz.shop(player,shop[1],await readShopCommand(request)));
-  if (request.method === 'PATCH' && path === '/api/profile') return json(response, 200, await quiz.updateProfile(player, await readProfile(request)));
+  if (request.method === 'PUT' && shop) return json(response, 200, await quiz.shop(player,shop[1],readShopCommand(payload())));
+  if (request.method === 'PATCH' && path === '/api/profile') return json(response, 200, await quiz.updateProfile(player, readProfile(payload())));
   if (request.method === 'POST' && path === '/api/rankings/vk-friends') {
     if (!vk?.leaderboard) throw new RequestError(503, 'Таблица VK пока недоступна.');
     return json(response, 200, { score: await vk.leaderboard.sync(player) });
   }
   if (request.method === 'PUT' && path === '/api/rankings/vk-friends/consent') {
     if (!vk?.leaderboard) throw new RequestError(503, 'Таблица VK пока недоступна.');
-    return json(response, 200, await vk.leaderboard.setConsent(player, (await readJson(request)) ?? {}));
+    return json(response, 200, await vk.leaderboard.setConsent(player, payload() ?? {}));
   }
   if (request.method === 'GET' && path === '/api/rankings') return json(response, 200, await quiz.rankings(player));
   if (request.method === 'POST' && path === '/api/day-entry') return json(response, 200, await quiz.dayEntry(player));
   if (request.method === 'POST' && path === '/api/day-notice') {
-    const { kind, day } = (await readJson(request)) ?? {};
+    const { kind, day } = payload() ?? {};
     if (!['salary', 'yesterday'].includes(kind) || !Number.isInteger(day) || day < 0 || day > 100000) {
       throw new RequestError(400, 'Неверная дата уведомления.');
     }
@@ -228,7 +225,7 @@ async function handleApi(request, response, url, quiz, vk) {
     return json(response, 200, await quiz.start(player, id, mode));
   }
   if (request.method === 'POST' && answer) {
-    const { position, choice } = await readAnswer(request);
+    const { position, choice } = readAnswer(payload());
     const receipt = await quiz.answer(player, id, position, choice);
     json(response, 200, receipt);
     if (receipt.result && vk?.leaderboard) {
@@ -296,6 +293,7 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
   const vkBridge = vk ? new URL(import.meta.resolve('@vkontakte/vk-bridge/dist/browser.min.js')) : null;
   const index = html.replace('<body>', vk ? '<body data-progress="database" data-platform="vk">' : '<body data-progress="database">');
   const quiz = createQuiz(database, createArchiveContent(...sources.map(source => JSON.parse(source))), now, vk?.analytics);
+  const checkRequestRate = createRequestRateLimit(vkConfig.requestClock);
 
   const server = createServer(async (request, response) => {
     try {
@@ -304,12 +302,15 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
         throw new RequestError(403, 'Локальный сервер доступен только с этого компьютера.');
       }
       const url = new URL(request.url, 'http://localhost');
-      if (url.pathname.startsWith('/api/')) await handleApi(request, response, url, quiz, vk);
+      if (url.pathname.startsWith('/api/')) await handleApi(request, response, url, quiz, vk, checkRequestRate);
       else await serveBrowser(request, response, url.pathname, index, vkBridge);
     } catch (error) {
       if (response.headersSent || response.destroyed) return;
-      if (error instanceof RequestError) json(response, error.status, { error: error.message });
-      else {
+      if (error instanceof RequestError) {
+        if (error.status === 429) response.setHeader('Retry-After', '1');
+        if (error.status === 413 || !request.complete) response.setHeader('Connection', 'close');
+        json(response, error.status, { error: error.message });
+      } else {
         console.error(error);
         json(response, 500, { error: 'Не удалось сохранить или загрузить прогресс. Попробуйте ещё раз.' });
       }

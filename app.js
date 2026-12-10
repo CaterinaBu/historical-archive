@@ -276,7 +276,7 @@ async function syncAccount() {
     save(false);
     if (receivedPass && !isPartyPage(route.page)) flushNotices();
   } catch (error) {
-    if (!error.status || error.status >= 500) {
+    if (!error.status || error.status === 429 || error.status >= 500) {
       accountRetry = setTimeout(() => {accountRetry = null;void syncAccount();},3000);
     } else console.error(error);
     return;
@@ -929,9 +929,10 @@ async function performQuizRequest(request, apply) {
   try {
     result = await request();
   } catch (error) {
-    const retryable = !error.status || error.status >= 500;
+    const retryable = !error.status || error.status === 429 || error.status >= 500;
     if (retryable) retryQuizRequest = () => performQuizRequest(request, apply);
-    const message = retryable ? 'Не удалось загрузить данные игры. Проверьте интернет и попробуйте снова.' : error.message;
+    const message = retryable && error.status!==429
+      ? 'Не удалось загрузить данные игры. Проверьте интернет и попробуйте снова.' : error.message;
     showDialog('quiz-error','Не удалось продолжить',`<p>${label(message)}</p>${button(retryable?'Повторить':'Закрыть',retryable?'retry-quiz':'dismiss')}`);
     return;
   } finally {

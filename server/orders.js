@@ -1,6 +1,7 @@
 import {reverse} from './refunds.js';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { packs } from '../content/shop-rules.js';
+import { readRequestBody } from './request-limits.js';
 
 const error=(error_code,error_msg,critical=1)=>({error:{error_code,error_msg,critical}});
 const invalid=()=>error(20,'Invalid order');
@@ -17,14 +18,7 @@ export function createOrders(database,{appId,secret,paymentMode,testUser}) {
     },
     async notify(request) {
       if (!/^application\/x-www-form-urlencoded(?:;|$)/i.test(request.headers['content-type']??'')) return invalid();
-      const parts=[];
-      let bytes=0;
-      for await(const part of request) {
-        bytes+=part.length;
-        if(bytes>32768) return invalid();
-        parts.push(part);
-      }
-      const fields=new URLSearchParams(Buffer.concat(parts).toString());
+      const fields=new URLSearchParams(await readRequestBody(request,32768));
       const p=Object.fromEntries(fields);
       if ([...fields].length!==Object.keys(p).length || !/^[a-f0-9]{32}$/i.test(p.sig??'')) return invalid();
       fields.delete('sig');

@@ -85,6 +85,10 @@ async function loadVkProgress() {
 export async function startArchivePage(showStatus, withTimeout) {
   function onStorageError(error) {
     console.error(error);
+    if (error.status === 429) {
+      showStatus(error.message);
+      return;
+    }
     if (vkLaunch && error.status === 401) {
       showStatus('Откройте игру заново из ВКонтакте.');
       return;
