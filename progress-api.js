@@ -34,6 +34,7 @@ export const quizProgress = {
   analyticsReport: () => request('admin/first-round-analytics'),
   notificationConsent: (topic, enabled) => request('notifications','PUT',{topic,enabled,zone:timeZone()}),
   claimNotificationOffer: () => request('notifications/offer?'+new URLSearchParams({zone:timeZone()}),'POST'),
+  dismissNotificationOffer: () => request('notifications/offer','PUT',undefined,true),
   notificationCampaigns: () => request('admin/notifications'),
   sendNotification: campaign => request('admin/notifications','POST',campaign),
   saveProfile: profile => request('profile', 'PATCH', profile, true),

@@ -159,8 +159,14 @@ async function handleApi(request, response, url, quiz, vk) {
     if (vk.notifications && request.method === 'PUT' && path === '/api/notifications') {
       return json(response,200,await vk.notifications.consent(player,await readJson(request)));
     }
-    if (vk.notifications && request.method === 'POST' && path === '/api/notifications/offer') {
-      return json(response,200,await vk.notifications.claimOffer(player,url.searchParams.get('zone')));
+    if (vk.notifications && path === '/api/notifications/offer') {
+      if (request.method === 'POST') {
+        return json(response,200,await vk.notifications.claimOffer(player,url.searchParams.get('zone')));
+      }
+      if (request.method === 'PUT') {
+        await vk.notifications.dismissOffer(player);
+        return json(response,200,{dismissed:true});
+      }
     }
     if (loadProgress) return json(response, 200, {
       ...await quiz.progress(player), communitySupport:vk.communitySupport, paymentAdmin:vk.admin.allowed(userId),

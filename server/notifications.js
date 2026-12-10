@@ -98,9 +98,18 @@ export async function createNotifications(database, now, { appId, serviceKey, se
          AND archive_notification_preferences.reminders_since IS NULL
          AND archive_notification_preferences.news_since IS NULL
          AND (archive_notification_preferences.offer_shown_at IS NULL
-           OR archive_notification_preferences.offer_shown_at <= $2::timestamptz - INTERVAL '72 hours')
+           OR (archive_notification_preferences.offer_shown_at AT TIME ZONE 'UTC') + INTERVAL '1 month'
+             <= ($2::timestamptz AT TIME ZONE 'UTC'))
       RETURNING player_id`, [player, now(), timeZones.has(zone) ? zone : null]);
     return {show:rows.length===1};
+  }
+
+  async function dismissOffer(player) {
+    await database.query(`
+      UPDATE archive_notification_preferences
+         SET offer_shown_at = GREATEST(offer_shown_at, $2::timestamptz)
+       WHERE player_id = $1 AND offer_shown_at IS NOT NULL AND NOT offer_blocked`,
+    [player, now()]);
   }
 
   async function queue(command) {
@@ -284,5 +293,5 @@ export async function createNotifications(database, now, { appId, serviceKey, se
     return running;
   }
 
-  return { visit, consent, claimOffer, queue, overview, tick };
+  return { visit, consent, claimOffer, dismissOffer, queue, overview, tick };
 }

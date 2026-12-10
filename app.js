@@ -85,7 +85,6 @@ const initialState = (today = moscowDay()) => ({
   started:false, tutorial:0, tutorialPractice:{}, tutorialMode:null, trainingCompleted:{},
   collectionTraining:{step:0, restored:0},
   ratingsTrainingStep:0,
-  notificationsPromptAfter:0, notificationsPromptDisabled:false,
   dayNumber:1, calendarDay:today, observedMoscowDay:today, lastSalary:0, salaryJoke:null, pendingYesterday:null,
   earned:0, paid:0, reputation:0, daily:0, playedToday:false, dailyYesterday:null, donations:0, pendingChapters:[], inventory:{exclude:0,retry:0,expert:0},
   discovered:{}, facts:{}, finds:{}, openChapters:{}, readChapters:{}, finaleAvailable:false,
@@ -99,6 +98,7 @@ let analyticsConsentTask;
 let notificationPreferences;
 let notificationConsentPending = false;
 let notificationOfferRound;
+let notificationOfferShown = false;
 const trackedStages = new Set();
 let deletionEnabled = false;
 let accountDeleted = false;
@@ -514,6 +514,9 @@ function closeDialog(processQueue = true) {
   if (modalKey==='chapter-notice'||modalKey==='chapter-preview') {
     state.pendingChapters.shift();
     save();
+  }
+  if (modalKey==='notification-offer' && !receivesNotifications()) {
+    void quizProgress.dismissNotificationOffer().catch(() => {});
   }
   modalKey=null;
   modal.close();
@@ -2117,13 +2120,11 @@ async function showAnalyticsReport() {
   }
 }
 const receivesNotifications = () => notificationPreferences?.reminders || notificationPreferences?.news;
-const notificationSnoozeMs = 3 * 24 * 60 * 60 * 1000;
 
 function canOfferNotifications(resultRoute) {
   return route===resultRoute && !modal.open && !document.hidden && !bridgeHidden &&
     !accountDeleted && !quizRequestPending && !notificationConsentPending && notificationPreferences &&
-    bannerEligible && !receivesNotifications() && !state.notificationsPromptDisabled &&
-    Date.now() >= state.notificationsPromptAfter;
+    bannerEligible && !receivesNotifications() && !notificationOfferShown;
 }
 
 async function offerNotifications(resultRoute) {
@@ -2132,6 +2133,7 @@ async function offerNotifications(resultRoute) {
     if (!await window.vkBridge?.supportsAsync?.('VKWebAppAllowNotifications') || !canOfferNotifications(resultRoute)) return;
     const {show}=await quizProgress.claimNotificationOffer();
     if (!show || !canOfferNotifications(resultRoute)) return;
+    notificationOfferShown = true;
     showDialog('notification-offer','Уведомления от Архива',`
       ${speech({lines:[{speaker:'alice',text:'Хотите, чтобы я иногда напоминала об игре и рассказывала новости Архива? Тогда разрешите уведомления во ВКонтакте. Их можно отключить в настройках.'}]})}
       <div class="buttons">${button('Разрешить уведомления','enable-notifications')}
@@ -2160,15 +2162,12 @@ async function setNotifications(enabled) {
       const { data, cancelled } = await sendSocialMethod('VKWebAppAllowNotifications');
       if (data?.result !== true) {
         if (!cancelled) announces('ВКонтакте не подтвердил разрешение на уведомления.');
-        if (cancelled && fromOffer && modalKey==='notification-offer') closeDialog();
+        if ((cancelled || data?.result===false) && fromOffer && modalKey==='notification-offer') closeDialog();
         return;
       }
     }
     if (accountDeleted) return;
     notificationPreferences = await quizProgress.notificationConsent('all',enabled);
-    state.notificationsPromptDisabled = !enabled;
-    state.notificationsPromptAfter = 0;
-    save(false);
     if (!enabled) {
       await sendSocialMethod('VKWebAppDenyNotifications');
     }
@@ -2645,11 +2644,9 @@ export async function startArchive(key, onStorageError, initialProgress) {
       if (!vkLaunch || error.name !== 'SecurityError') throw error;
     }
     if (raw) {
-      const {accountChanges:pending,notificationPromptDismissed:previousDismissal,tutorialResponse:previousAnswer,...cached}=JSON.parse(raw);
+      const {accountChanges:pending,tutorialResponse:previousAnswer,
+        notificationPromptDismissed,notificationsPromptAfter,notificationsPromptDisabled,...cached}=JSON.parse(raw);
       state = {...state,...cached};
-      if (previousDismissal && cached.notificationsPromptAfter == null) {
-        state.notificationsPromptAfter=Date.now()+notificationSnoozeMs;
-      }
       const firstQuestion=trainingCards.find(card=>card.question);
       if (Number.isInteger(previousAnswer) && firstQuestion?.question.options[previousAnswer] !== undefined &&
           !state.tutorialPractice[firstQuestion.id]) {

@@ -162,7 +162,7 @@ test('manual messages honor the news subscription, duplicate submissions and VK 
   assert.deepEqual(deliveryErrors,['Получатель: 1']);
 });
 
-test('notification offer after two finished rounds is claimed once per account in 72 hours', async t => {
+test('notification offers wait a calendar month from the last offer or dismissal across sessions', async t => {
   const { database, notifications, player, setDate } = await fixture(t);
   const id=await player('310',[]);
   const finishedRound=()=>database.query(`
@@ -171,15 +171,24 @@ test('notification offer after two finished rounds is claimed once per account i
   await finishedRound();
   assert.deepEqual(await notifications.claimOffer(id),{show:false});
   await finishedRound();
+  setDate('2027-01-31T12:00:00Z');
   const simultaneous=await Promise.all([notifications.claimOffer(id),notifications.claimOffer(id)]);
   assert.equal(simultaneous.filter(reply=>reply.show).length,1);
-  setDate('2026-12-04T11:59:59Z');
+  setDate('2027-02-03T12:00:00Z');
   assert.deepEqual(await notifications.claimOffer(id),{show:false});
-  setDate('2026-12-04T12:00:00Z');
+  setDate('2027-02-28T11:59:59Z');
+  assert.deepEqual(await notifications.claimOffer(id),{show:false});
+  setDate('2027-02-28T12:00:00Z');
+  assert.deepEqual(await notifications.claimOffer(id),{show:true});
+  setDate('2027-03-02T12:00:00Z');
+  await notifications.dismissOffer(id);
+  setDate('2027-04-02T11:59:59Z');
+  assert.deepEqual(await notifications.claimOffer(id),{show:false});
+  setDate('2027-04-02T12:00:00Z');
   assert.deepEqual(await notifications.claimOffer(id),{show:true});
   await notifications.consent(id,{topic:'all',enabled:true});
   await notifications.consent(id,{topic:'all',enabled:false});
-  setDate('2026-12-08T12:00:00Z');
+  setDate('2027-06-02T12:00:00Z');
   assert.deepEqual(await notifications.claimOffer(id),{show:false});
 });
 
