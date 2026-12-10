@@ -120,8 +120,14 @@ let standingsError = false;
 let observedServerDay = moscowDay();
 
 let openingVkLeaderboard = false;
-let vkFriendsConsent = false;
+let vkFriendsConsent;
+let vkFriendsConsentRevision = 0;
 let revokingVkFriendsConsent = false;
+
+function setVkFriendsConsentState(enabled) {
+  vkFriendsConsent = enabled;
+  vkFriendsConsentRevision++;
+}
 
 async function openVkLeaderboard(accept = false) {
   if (!vkLaunch || openingVkLeaderboard || accountDeleted) return;
@@ -138,12 +144,12 @@ async function openVkLeaderboard(accept = false) {
     }
     if (accept) {
       if (modalKey !== 'vk-friends-consent') return;
-      vkFriendsConsent = (await quizProgress.vkFriendsConsent(true, vkFriendsConsentVersion)).enabled;
+      setVkFriendsConsentState((await quizProgress.vkFriendsConsent(true, vkFriendsConsentVersion)).enabled);
       if (modalKey !== 'vk-friends-consent' || accountDeleted) return;
       closeDialog(false);
     }
     const {score} = await quizProgress.vkLeaderboard();
-    vkFriendsConsent = score !== null;
+    setVkFriendsConsentState(score !== null);
     if (route !== origin || accountDeleted) return;
     if (!vkFriendsConsent) {
       showDialog('vk-friends-consent','Участие в рейтинге друзей',`
@@ -174,7 +180,7 @@ async function revokeVkFriendsConsent() {
   revokingVkFriendsConsent = true;
   render(false);
   try {
-    vkFriendsConsent = (await quizProgress.vkFriendsConsent(false)).enabled;
+    setVkFriendsConsentState((await quizProgress.vkFriendsConsent(false)).enabled);
     announces('Участие в рейтинге друзей отключено.');
   } catch {
     announces('Не удалось отключить участие в рейтинге друзей. Попробуйте снова.');
@@ -292,14 +298,28 @@ async function refreshAccount() {
   const revision = audioRevision;
   const receivedProgress = progressRevision;
   const receivedNotificationPreferences = notificationPreferences;
+  const receivedVkFriendsConsent = vkFriendsConsentRevision;
+  const receivedAnalytics = firstRoundAnalytics;
   try {
     const progress = await quizProgress.load();
+    let notificationsChanged = false;
     if (!notificationConsentPending && receivedNotificationPreferences === notificationPreferences) {
-      const changed = progress.notifications?.reminders !== notificationPreferences?.reminders ||
+      notificationsChanged = progress.notifications?.reminders !== notificationPreferences?.reminders ||
         progress.notifications?.news !== notificationPreferences?.news;
       notificationPreferences = progress.notifications;
-      if (changed && ['home','settings'].includes(route.page)) render(false);
     }
+    const friendsConsentChanged = !openingVkLeaderboard && !revokingVkFriendsConsent &&
+      receivedVkFriendsConsent === vkFriendsConsentRevision && vkFriendsConsent !== progress.vkFriendsConsent;
+    if (friendsConsentChanged) vkFriendsConsent = progress.vkFriendsConsent;
+    const analyticsChanged = !analyticsConsentTask && receivedAnalytics === firstRoundAnalytics &&
+      (progress.firstRoundAnalytics?.enabled !== firstRoundAnalytics?.enabled ||
+        progress.firstRoundAnalytics?.eligible !== firstRoundAnalytics?.eligible);
+    if (analyticsChanged) {
+      firstRoundAnalytics = progress.firstRoundAnalytics;
+      if (!firstRoundAnalytics?.enabled) trackedStages.clear();
+    }
+    if ((route.page === 'settings' && (friendsConsentChanged || notificationsChanged || analyticsChanged)) ||
+        (route.page === 'home' && notificationsChanged)) render(false);
     const previous = count(state.finds);
     applyAccountFinds(progress.finds);
     if (revision === audioRevision && !accountWriting && !accountChanges.initialAudio) applyAccountAudio(progress.audioSettings);
@@ -2146,7 +2166,7 @@ function notificationSettings() {
   if (!notificationPreferences) return '';
   const enabled = receivesNotifications();
   return `<section class="surface stack">
-    <h2>Уведомления ВКонтакте</h2>
+    <h3>Уведомления ВКонтакте</h3>
     <p class="small subtle">${enabled?'Уведомления включены.':'Уведомления выключены.'}</p>
     ${button(enabled?'Отключить уведомления':'Разрешить уведомления',enabled?'disable-notifications':'enable-notifications',
       {style:'btn secondary',disabled:notificationConsentPending})}
@@ -2282,17 +2302,21 @@ function settings() {
     ${audioCheckbox('effects','Звуковые эффекты',state.effects,'data-setting')}
     <label class="setting volume"><span>Громкость музыки</span><input type="range" min="0" max="100" value="${state.musicVolume}" data-volume="musicVolume"></label>
     <label class="setting volume"><span>Громкость эффектов</span><input type="range" min="0" max="100" value="${state.effectsVolume}" data-volume="effectsVolume"></label>
-   </section>${notificationSettings()}
-   ${vkFriendsConsent ? `
-    <section class="surface stack"><h2>Рейтинг друзей в VK</h2>
-      <p class="small subtle">${label('Можно отозвать согласие на передачу новых результатов ВКонтакте.')}</p>
-      ${button('Отключить участие','revoke-vk-friends-ranking',{style:'btn secondary',disabled:revokingVkFriendsConsent})}
+   </section>
+   ${vkLaunch ? `<section class="stack" aria-labelledby="consent-settings">
+    <h2 id="consent-settings" tabindex="-1">Согласия и уведомления</h2>
+    ${notificationSettings()}
+    ${vkFriendsConsent !== undefined ? `
+    <section class="surface stack"><h3>Рейтинг друзей в VK</h3>
+      <p class="small subtle">${label(vkFriendsConsent ? 'Можно отозвать согласие на передачу новых результатов ВКонтакте.' : 'Передача результатов выключена.')}</p>
+      ${vkFriendsConsent ? button('Отозвать согласие','revoke-vk-friends-ranking',{style:'btn secondary',disabled:revokingVkFriendsConsent}) : ''}
     </section>` : ''}
-   ${firstRoundAnalytics && (firstRoundAnalytics.enabled || firstRoundAnalytics.eligible && !state.started) ? `
-    <section class="surface stack"><h2>Аналитика первой партии</h2>
+    ${firstRoundAnalytics && (firstRoundAnalytics.enabled || firstRoundAnalytics.eligible && !state.started) ? `
+    <section class="surface stack"><h3>Аналитика первой партии</h3>
       <p class="small subtle">${label('В общую статистику попадают только этапы первой партии. При отключении записи аналитики удаляются.')}</p>
       ${button(firstRoundAnalytics.enabled?'Отключить аналитику':'Включить аналитику','analytics-setting',{style:'btn secondary',disabled:Boolean(analyticsConsentTask)})}
-    </section>` : ''}</div>`;
+    </section>` : ''}
+   </section>` : ''}</div>`;
 }
 function confirmAccountDeletion() {
   if (!deletionEnabled) return;
@@ -2355,6 +2379,9 @@ function about() {
      <p>${label('Удачных открытий и побольше скрепок!')}</p>
      <p><strong>Ваш Архив</strong></p>
    </section>
+   <form class="surface stack compact" id="password"><label class="field">Архивный шифр<input type="text" name="secret" maxlength="32" autocomplete="off" required></label>
+   <button class="btn secondary" type="submit">Проверить пароль</button><p id="password-status" class="small" role="status"></p></form>
+   ${button('Не нажимать','secret-button',{style:'btn danger secret-button'})}
    <div class="surface stack"><h2>Правила</h2><p>${label('Обычная партия состоит из десяти вопросов. Верный ответ восстанавливает факт. Скрепки и очки рейтингов начисляются после завершения партии.')}</p>
    <p>${label('Игра дня посвящена одной личности. Новое задание открывается в 00:00 МСК. Начатое задание можно закончить после полуночи.')}</p></div>
    <div class="stack compact small subtle">
@@ -2362,12 +2389,10 @@ function about() {
      <p>${label('Музыка «Walking Along», Kevin MacLeod (incompetech.com). В игре фрагмент зациклен с плавным переходом.')}</p>
      <p>Источник · https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100020<br>Лицензия CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/</p>
    </div>
-   <form class="surface stack compact" id="password"><label class="field">Архивный шифр<input type="text" name="secret" maxlength="32" autocomplete="off" required></label>
-   <button class="btn secondary" type="submit">Проверить пароль</button><p id="password-status" class="small" role="status"></p></form>
-   ${button('Не нажимать','secret-button',{style:'btn danger secret-button'})}
    ${legalDocuments ? `<section class="surface stack compact"><h2>Документы</h2>
     <a href="${e(legalDocuments.agreement.url)}" target="_blank" rel="noopener noreferrer">Пользовательское соглашение</a>
     <a href="${e(legalDocuments.privacy.url)}" target="_blank" rel="noopener noreferrer">Политика конфиденциальности</a>
+    ${button('Управлять согласиями','consent-settings',{style:'btn secondary'})}
    </section>` : ''}
    ${deletionEnabled ? button('Удалить игровые данные','confirm-delete-player',{style:'btn text-button',attrs:'aria-haspopup="dialog"'}) : ''}</div>`;
 }
@@ -2495,6 +2520,11 @@ const actions = { double:doubleReward,
     closeDialog();
   },
   reputation:()=>openRoot('ratings',{tab:'reputation'}),
+  'consent-settings':()=>{
+    go('settings');
+    app.querySelector('#consent-settings')?.focus();
+    void refreshAccount();
+  },
   settings:()=>{go('settings');void refreshAccount();}, intro:id=>{
     if (['normal','day'].includes(id) || !state.tutorial) state.tutorialMode=id || null;
     save(false);
@@ -2619,7 +2649,7 @@ export async function startArchive(key, onStorageError, initialProgress) {
     storageKey = progress?.settingsProfile ? `${key}-${progress.settingsProfile}` : key;
     legalDocuments = progress?.legalDocuments;
     firstRoundAnalytics = progress?.firstRoundAnalytics;
-    vkFriendsConsent = progress?.vkFriendsConsent === true;
+    vkFriendsConsent = progress?.vkFriendsConsent;
     notificationPreferences = progress?.notifications;
     deletionEnabled = progress?.deletionEnabled === true;
     paymentMode=progress?.paymentMode;
