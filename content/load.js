@@ -32,8 +32,8 @@ const musicLoop = {
   start: 4.096, end: 130.096, crossfade: 0.065, cueInterval: 0.25, cuePhase: 0.01,
 };
 
-async function loadJson(path) {
-  const response = await fetch(path);
+async function loadJson(path, signal) {
+  const response = await fetch(path, { signal });
   if (!response.ok) throw new Error(`Cannot load ${path} (HTTP ${response.status})`);
   return response.json();
 }
@@ -85,5 +85,6 @@ export const archiveContentPaths = [
 ];
 
 export async function loadArchiveContent() {
-  return createArchiveContent(...await Promise.all(archiveContentPaths.map(loadJson)));
+  const signal = AbortSignal.timeout(40000);
+  return createArchiveContent(...await Promise.all(archiveContentPaths.map(path => loadJson(path, signal))));
 }

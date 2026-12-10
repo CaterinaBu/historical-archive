@@ -288,8 +288,7 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
   const read = name => readFile(new URL(name, root), 'utf8');
   const [html, ...sources] = await Promise.all([read('index.html'), ...archiveContentPaths.map(read)]);
   const vkBridge = vk ? new URL(import.meta.resolve('@vkontakte/vk-bridge/dist/browser.min.js')) : null;
-  let index = html.replace('<body>', vk ? '<body data-progress="database" data-platform="vk">' : '<body data-progress="database">');
-  if (vk) index = index.replace('<script type="module"', '<script src="vendor/vk-bridge.js"></script>\n<script type="module"');
+  const index = html.replace('<body>', vk ? '<body data-progress="database" data-platform="vk">' : '<body data-progress="database">');
   const quiz = createQuiz(database, createArchiveContent(...sources.map(source => JSON.parse(source))), now, vk?.analytics);
 
   const server = createServer(async (request, response) => {

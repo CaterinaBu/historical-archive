@@ -8,9 +8,64 @@
 </head>
 <body>
 <a class="skip" href="#main">К содержанию</a>
-<div id="app"><section class="frame surface" role="status">Загружаем архив…</section></div>
+<div id="app">
+  <main id="main" class="frame archive-startup">
+    <section class="surface stack">
+      <h1>Исторический архив</h1>
+      <div class="startup-status">
+        <span class="loading-mark" aria-hidden="true"></span>
+        <p role="status">Загружаем архив…</p>
+      </div>
+      <button class="btn primary" type="button" hidden>Повторить</button>
+    </section>
+  </main>
+</div>
 <div id="announcements" class="visually-hidden" aria-live="polite"></div>
 <dialog id="modal" aria-labelledby="modal-title"></dialog>
-<script type="module" src="bootstrap.js"></script>
+<script>
+{
+  const app = document.querySelector('#app');
+  const screen = app.firstElementChild;
+  const status = screen.querySelector('[role="status"]');
+  const indicator = screen.querySelector('.loading-mark');
+  const retry = screen.querySelector('button');
+  retry.addEventListener('click', () => location.reload());
+
+  function showStatus(errorMessage) {
+    status.textContent = errorMessage ?? 'Загружаем архив…';
+    indicator.hidden = Boolean(errorMessage);
+    retry.hidden = !errorMessage;
+    if (!screen.isConnected) app.replaceChildren(screen);
+  }
+
+  function withTimeout(task, milliseconds) {
+    let timer;
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Archive startup timed out')), milliseconds);
+    });
+    return Promise.race([task, deadline]).finally(() => clearTimeout(timer));
+  }
+
+  async function loadVkBridge() {
+    if (document.body.dataset.platform !== 'vk') return;
+    await new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = './vendor/vk-bridge.js';
+      script.onload = resolve;
+      script.onerror = () => reject(new Error('Cannot load VK Bridge'));
+      document.head.append(script);
+    });
+    if (!window.vkBridge?.send) throw new Error('VK Bridge did not initialize');
+  }
+
+  const scripts = Promise.all([import('./bootstrap.js'), loadVkBridge()]);
+  withTimeout(scripts, 20000)
+    .then(([{ startArchivePage }]) => startArchivePage(showStatus, withTimeout))
+    .catch(error => {
+      console.error(error);
+      showStatus('Не удалось загрузить архив. Попробуйте ещё раз.');
+    });
+}
+</script>
 </body>
 </html>

@@ -2,38 +2,12 @@ import { quizProgress } from './progress-api.js';
 
 const app = document.querySelector('#app');
 
-function showStatus(message) {
-  const text = document.createElement('p');
-  text.setAttribute('role', 'status');
-  text.textContent = message;
-  const retry = document.createElement('button');
-  retry.className = 'btn primary';
-  retry.type = 'button';
-  retry.textContent = 'Повторить';
-  retry.addEventListener('click', () => location.reload());
-  const panel = document.createElement('section');
-  panel.className = 'frame surface stack';
-  panel.append(text, retry);
-  app.replaceChildren(panel);
-}
-
 const databaseProgress = document.body.dataset.progress === 'database';
 const vkLaunch = document.body.dataset.platform === 'vk';
 if (vkLaunch && /^desktop_/.test(new URLSearchParams(location.search).get('vk_platform') ?? '')) {
   document.body.dataset.vkLayout = 'desktop';
 }
 const storageKey = databaseProgress ? 'historical-archive-database-settings-v1' : 'historical-archive-progress-v1';
-
-function onStorageError(error) {
-  console.error(error);
-  if (vkLaunch && error.status === 401) {
-    showStatus('Откройте игру заново из ВКонтакте.');
-    return;
-  }
-  showStatus(databaseProgress
-    ? 'Не удалось загрузить данные игры. Проверьте интернет и попробуйте снова.'
-    : 'Не удалось сохранить прогресс. Проверьте, разрешено ли браузеру хранить данные сайта, и попробуйте снова.');
-}
 
 function showLegalDocuments(documents, proceed, message = '') {
   const main = document.createElement('main');
@@ -108,8 +82,19 @@ async function loadVkProgress() {
   }
 }
 
-async function start() {
-  try {
+export async function startArchivePage(showStatus, withTimeout) {
+  function onStorageError(error) {
+    console.error(error);
+    if (vkLaunch && error.status === 401) {
+      showStatus('Откройте игру заново из ВКонтакте.');
+      return;
+    }
+    showStatus(databaseProgress
+      ? 'Не удалось загрузить данные игры. Проверьте интернет и попробуйте снова.'
+      : 'Не удалось сохранить прогресс. Проверьте, разрешено ли браузеру хранить данные сайта, и попробуйте снова.');
+  }
+
+  async function start() {
     let progress;
     if (vkLaunch) {
       window.vkBridge?.send('VKWebAppInit').catch(() => console.warn('VK Bridge не подтвердил запуск.'));
@@ -117,34 +102,31 @@ async function start() {
         onStorageError(error);
         return false;
       }
+      showStatus();
     }
-    const { startArchive } = await import('./app.js');
+    const { startArchive } = await withTimeout(import('./app.js'), 45000);
     return await startArchive(storageKey, onStorageError, progress);
-  } catch (error) {
-    console.error(error);
-    showStatus('Не удалось открыть архив. Попробуйте загрузить игру снова.');
-    return false;
   }
-}
 
-if (vkLaunch) {
-  await start();
-} else if (navigator.locks) {
-  navigator.locks.request(storageKey, { ifAvailable: true }, async lock => {
-    if (!lock) {
-      showStatus('Архив уже открыт в другой вкладке. Закройте её и нажмите «Повторить».');
-      return;
-    }
-    if (!await start()) return;
-    // Keep one writer for this browser while the app is open.
-    window.addEventListener('pageshow', event => {
-      if (event.persisted) location.reload();
+  if (vkLaunch) {
+    await start();
+  } else if (navigator.locks) {
+    await navigator.locks.request(storageKey, { ifAvailable: true }, async lock => {
+      if (!lock) {
+        showStatus('Архив уже открыт в другой вкладке. Закройте её и нажмите «Повторить».');
+        return;
+      }
+      if (!await start()) return;
+      // Keep one writer for this browser while the app is open.
+      window.addEventListener('pageshow', event => {
+        if (event.persisted) location.reload();
+      });
+      await new Promise(resolve => window.addEventListener('pagehide', resolve, { once: true }));
     });
-    await new Promise(resolve => window.addEventListener('pagehide', resolve, { once: true }));
-  }).catch(onStorageError);
-} else {
-  window.addEventListener('storage', event => {
-    if (event.key === storageKey) location.reload();
-  });
-  await start();
+  } else {
+    window.addEventListener('storage', event => {
+      if (event.key === storageKey) location.reload();
+    });
+    await start();
+  }
 }
