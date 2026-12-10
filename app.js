@@ -378,8 +378,8 @@ let scrollForPop = 0;
 let quizRequestPending = false;
 let bannerEligible=false, bannerTarget=null, bridgeHidden=false, bannerDelay;
 const updateBanner=deskBanner(window.vkBridge,side=>{
-  if(side) app.dataset.banner=side;
-  else delete app.dataset.banner;
+  if(side) document.body.dataset.banner=side;
+  else delete document.body.dataset.banner;
 });
 function syncBanner() {
   const side=bannerPosition({
