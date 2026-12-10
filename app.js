@@ -776,24 +776,23 @@ function trainingOptions(card, previous) {
     ${needsHint ? button('Подсказки','training-hints',{style:'btn gold guide-pulse',icon:'info'}) : ''}
     ${firstError!==null && answer===null ? note('Есть вторая попытка','Выберите другой ответ.','feedback bad') : ''}
     ${feedback ? speech({lines:[{speaker:question.speaker,text:feedback}]}) : ''}
-    <div class="buttons">${previous}${answer!==null?button('Продолжить','intro-next',{style:'btn primary guide-pulse'}):''}</div>`;
+    <div class="buttons">${previous}${answer!==null?button('Дальше','intro-next',{style:'btn primary guide-pulse'}):''}</div>`;
 }
 
 function intro() {
   const step=introStep();
   const card=trainingCards[step];
   const stepLabel=`Обучение · Пролог · ${step+1} из ${trainingCards.length}`;
-  const previous=step>0?button('Предыдущая карточка','intro-prev',{style:'btn secondary',icon:'left'}):'';
+  const previous=step>0?button('Назад','intro-prev',{style:'btn secondary',icon:'left'}):'';
   if (card.question) return `<div class="stack">
     ${heading(card.question.text,'',stepLabel)}${trainingOptions(card,previous)}
   </div>`;
   const replay=route.page==='intro-replay';
   const end=step===trainingCards.length-1;
   const finishLabel=state.tutorialMode==='day'?'К Игре дня':state.tutorialMode==='normal'?'Начать партию':'К рабочему столу';
-  const nextLabel=trainingCards[step+1]?.question?'К вопросу':'Следующая карточка';
   return `<div class="stack">${heading(card.title,'',stepLabel)}${speech(card)}
     <div class="buttons">${previous}
-    ${button(end?(replay?'Вернуться к сюжету':finishLabel):nextLabel,end?(replay?'back':'intro-end'):'intro-next',{icon:'arrow'})}</div></div>`;
+    ${button(end?(replay?'Вернуться к сюжету':finishLabel):'Дальше',end?(replay?'back':'intro-end'):'intro-next',{icon:'arrow'})}</div></div>`;
 }
 
 function moveIntro(direction) {
@@ -1389,11 +1388,12 @@ function finishPurchase() {
 
 function categoryTile(category, image, seen, restored, total, interactive = true) {
   const contents = `<span class="tile-icon"><img src="${image}" alt=""></span>
-    <strong>${label(category)}</strong><span class="small">Обнаружено ${seen}/${total} · восстановлено ${restored}/${total}</span>
+    <span class="tile-body"><strong>${label(category)}</strong>
+      <span class="small">Обнаружено ${seen}/${total} · восстановлено ${restored}/${total}</span></span>
     ${meter(seen,total,`Обнаружено в категории ${category}`)}`;
   return interactive
-    ? `<button type="button" class="tile stack compact" data-action="category" data-id="${e(category)}">${contents}</button>`
-    : `<div class="tile stack compact">${contents}</div>`;
+    ? `<button type="button" class="tile category-tile" data-action="category" data-id="${e(category)}">${contents}</button>`
+    : `<div class="tile category-tile">${contents}</div>`;
 }
 
 function collectionTrainingProduct() {
@@ -1447,8 +1447,8 @@ function collectionTraining() {
     ${speech({lines:cards[step]})}
     ${example}
     <div class="buttons">
-      ${step>0?button('Предыдущая карточка','collection-training-prev',{style:'btn secondary',icon:'left'}):''}
-      ${button(step===cards.length-1?(route.trainingReplay?'К сюжету':'К коллекции'):'Следующая карточка','collection-training-next',{icon:'arrow',disabled:canResearch})}
+      ${step>0?button('Назад','collection-training-prev',{style:'btn secondary',icon:'left'}):''}
+      ${button(step===cards.length-1?(route.trainingReplay?'К сюжету':'К коллекции'):'Дальше','collection-training-next',{icon:'arrow',disabled:canResearch})}
     </div></div>`;
 }
 
@@ -1776,8 +1776,8 @@ function ratingsTraining() {
     ${speech({lines:ratingsLesson[step].map(text=>({speaker:'viktor',text}))})}
     ${example?`<div class="training-example surface stack compact">${example}</div>`:''}
     <div class="buttons">
-      ${step>0?button('Предыдущая карточка','ratings-training-prev',{style:'btn secondary',icon:'left'}):''}
-      ${button(last?(route.trainingReplay?'К сюжету':'К рейтингам'):'Следующая карточка','ratings-training-next',{icon:'arrow'})}
+      ${step>0?button('Назад','ratings-training-prev',{style:'btn secondary',icon:'left'}):''}
+      ${button(last?(route.trainingReplay?'К сюжету':'К рейтингам'):'Дальше','ratings-training-next',{icon:'arrow'})}
     </div></div>`;
 }
 

@@ -113,6 +113,8 @@ main:focus{outline:none}
 .mode:nth-child(2) .tile-icon{background:#f1e4c6;color:#66512b}
 .tile-body{min-width:0;display:grid;gap:4px;overflow-wrap:anywhere}
 .tile-body .small{line-height:1.35}
+.category-tile{display:grid;grid-template-columns:40px minmax(0,1fr);align-items:center;gap:8px 12px}
+.category-tile>.meter{grid-column:1/-1}
 .list-item{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:58px}
 .list-item>.tile-body{flex:1}
 .list-item[aria-disabled=true]{opacity:.72}
