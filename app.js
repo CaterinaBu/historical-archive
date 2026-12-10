@@ -776,7 +776,7 @@ function trainingOptions(card, previous) {
     ${needsHint ? button('Подсказки','training-hints',{style:'btn gold guide-pulse',icon:'info'}) : ''}
     ${firstError!==null && answer===null ? note('Есть вторая попытка','Выберите другой ответ.','feedback bad') : ''}
     ${feedback ? speech({lines:[{speaker:question.speaker,text:feedback}]}) : ''}
-    <div class="buttons">${previous}${answer!==null?button('Дальше','intro-next',{style:'btn primary guide-pulse'}):''}</div>`;
+    <div class="buttons">${previous}${answer!==null?button('Дальше','intro-next'):''}</div>`;
 }
 
 function intro() {
@@ -792,7 +792,7 @@ function intro() {
   const finishLabel=state.tutorialMode==='day'?'К Игре дня':state.tutorialMode==='normal'?'Начать партию':'К рабочему столу';
   return `<div class="stack">${heading(card.title,'',stepLabel)}${speech(card)}
     <div class="buttons">${previous}
-    ${button(end?(replay?'Вернуться к сюжету':finishLabel):'Дальше',end?(replay?'back':'intro-end'):'intro-next',{icon:'arrow'})}</div></div>`;
+    ${button(end?(replay?'Вернуться к сюжету':finishLabel):'Дальше',end?(replay?'back':'intro-end'):'intro-next',{icon:end?'arrow':null})}</div></div>`;
 }
 
 function moveIntro(direction) {
@@ -1425,6 +1425,7 @@ function collectionTrainingDossier(person, restored, controls = '', selection = 
 function collectionTraining() {
   const {step,restored}=collectionTrainingProgress();
   const {category,icon:categoryIcon,cards,houdini,robertHoudin}=collectionLesson;
+  const last=step===cards.length-1;
   const visibleFacts=step===2?Math.min(restored,1):restored;
   const canResearch=canPracticeResearch();
   const active=route.trainingResearch && canResearch;
@@ -1448,7 +1449,7 @@ function collectionTraining() {
     ${example}
     <div class="buttons">
       ${step>0?button('Назад','collection-training-prev',{style:'btn secondary',icon:'left'}):''}
-      ${button(step===cards.length-1?(route.trainingReplay?'К сюжету':'К коллекции'):'Дальше','collection-training-next',{icon:'arrow',disabled:canResearch})}
+      ${button(last?(route.trainingReplay?'К сюжету':'К коллекции'):'Дальше','collection-training-next',{icon:last?'arrow':null,disabled:canResearch})}
     </div></div>`;
 }
 
@@ -1777,7 +1778,7 @@ function ratingsTraining() {
     ${example?`<div class="training-example surface stack compact">${example}</div>`:''}
     <div class="buttons">
       ${step>0?button('Назад','ratings-training-prev',{style:'btn secondary',icon:'left'}):''}
-      ${button(last?(route.trainingReplay?'К сюжету':'К рейтингам'):'Дальше','ratings-training-next',{icon:'arrow'})}
+      ${button(last?(route.trainingReplay?'К сюжету':'К рейтингам'):'Дальше','ratings-training-next',{icon:last?'arrow':null})}
     </div></div>`;
 }
 
