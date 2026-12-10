@@ -1,4 +1,5 @@
 import { RequestError } from './request-error.js';
+import { vkFriendsConsentVersion } from '../content/vk-friends-consent.js';
 
 const maxScore = 10_000_000;
 const unavailable = () => new RequestError(503, 'Таблица VK пока недоступна.');
@@ -25,46 +26,50 @@ export async function publishVkScore(serviceKey, userId, score) {
   throw unavailable();
 }
 
-export function createVkLeaderboard(database, publishScore) {
-  const pending = new Map();
-  const deleting = new Set();
-
-  async function publish(playerId) {
-    const { rows: [player] } = await database.query(`SELECT vk_user_id,
-      LEAST(reputation, $2::integer) AS score, vk_published_reputation
-      FROM archive_players WHERE id = $1`, [playerId, maxScore]);
-    if (!player?.vk_user_id) throw new RequestError(401, 'Откройте игру заново из ВКонтакте.');
-    const { score } = player;
-    if (score <= player.vk_published_reputation) return score;
-    try {
-      await publishScore(player.vk_user_id, score);
-    } catch {
-      throw unavailable();
-    }
-    await database.query(`UPDATE archive_players SET vk_published_reputation = GREATEST(vk_published_reputation, $2)
-      WHERE id = $1`, [playerId, score]);
-    return score;
-  }
+export function createVkLeaderboard(database, publishScore, now) {
+  const currentConsent = 'vk_friends_consent_version = $2 AND vk_friends_revoked_at IS NULL';
 
   return {
-    sync(playerId) {
-      if (deleting.has(playerId)) return Promise.reject(unavailable());
-      // A queued attempt reads the latest committed reputation once the previous write finishes.
-      const previous = pending.get(playerId);
-      const task = (previous ?? Promise.resolve()).catch(() => {}).then(() => publish(playerId))
-        .finally(() => { if (pending.get(playerId) === task) pending.delete(playerId); });
-      pending.set(playerId, task);
-      return task;
+    async hasConsent(playerId) {
+      const { rows } = await database.query(`SELECT 1 FROM archive_players
+        WHERE id = $1 AND ${currentConsent}`, [playerId, vkFriendsConsentVersion]);
+      return Boolean(rows.length);
     },
-    async beforeDeletion(playerId, erase) {
-      if (deleting.has(playerId)) throw new RequestError(409,'Удаление уже выполняется.');
-      deleting.add(playerId);
-      try {
-        await pending.get(playerId)?.catch(() => {});
-        return await erase();
-      } finally {
-        deleting.delete(playerId);
+    async setConsent(playerId, { enabled, version } = {}) {
+      if (typeof enabled !== 'boolean') throw new RequestError(400, 'Укажите выбор для рейтинга друзей.');
+      if (enabled && version !== vkFriendsConsentVersion) {
+        throw new RequestError(409, 'Откройте игру заново, чтобы увидеть актуальные условия рейтинга друзей.');
       }
+      const { rows } = enabled
+        ? await database.query(`UPDATE archive_players SET
+            vk_friends_consented_at = CASE WHEN ${currentConsent} THEN vk_friends_consented_at ELSE $3 END,
+            vk_friends_consent_version = $2, vk_friends_revoked_at = NULL
+          WHERE id = $1 AND vk_user_id IS NOT NULL RETURNING id`, [playerId, vkFriendsConsentVersion, now()])
+        : await database.query(`UPDATE archive_players SET
+            vk_friends_revoked_at = CASE WHEN vk_friends_consented_at IS NOT NULL
+              THEN COALESCE(vk_friends_revoked_at, $2) END
+          WHERE id = $1 AND vk_user_id IS NOT NULL RETURNING id`, [playerId, now()]);
+      if (!rows.length) throw new RequestError(401, 'Откройте игру заново из ВКонтакте.');
+      return { enabled };
+    },
+    sync(playerId) {
+      // Revoking consent, deleting a profile, and publishing lock the same row.
+      return database.transaction(async connection => {
+        const { rows: [player] } = await connection.query(`SELECT vk_user_id,
+          LEAST(reputation, $3::integer) AS score, vk_published_reputation
+          FROM archive_players WHERE id = $1 AND ${currentConsent} FOR UPDATE`,
+        [playerId, vkFriendsConsentVersion, maxScore]);
+        if (!player?.vk_user_id) return null;
+        const { score } = player;
+        if (score <= player.vk_published_reputation) return score;
+        try {
+          await publishScore(player.vk_user_id, score);
+        } catch {
+          throw unavailable();
+        }
+        await connection.query('UPDATE archive_players SET vk_published_reputation = $2 WHERE id = $1', [playerId, score]);
+        return score;
+      });
     },
   };
 }

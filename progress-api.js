@@ -38,6 +38,7 @@ export const quizProgress = {
   sendNotification: campaign => request('admin/notifications','POST',campaign),
   saveProfile: profile => request('profile', 'PATCH', profile, true),
   vkLeaderboard: () => request('rankings/vk-friends', 'POST'),
+  vkFriendsConsent: (enabled, version) => request('rankings/vk-friends/consent', 'PUT', { enabled, version }),
   dayEntry: () => request('day-entry', 'POST'),
   acknowledge: notice => request('day-notice', 'POST', notice, true),
   rankings: () => request('rankings'),

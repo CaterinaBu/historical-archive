@@ -31,6 +31,7 @@ const root = new URL('../', import.meta.url);
 const browserFiles = new Set([
   'index.html', 'app.js', 'ads.js', 'bootstrap.js', 'audio.js', 'daily.js', 'questions.js', 'progress-api.js', 'publication.js', 'styles.css',
   'content/load.js', 'content/finds.js', 'content/profile-rules.js', 'content/shop-rules.js', 'content/collection-training.js',
+  'content/vk-friends-consent.js',
   ...archiveContentPaths,
 ]);
 const contentTypes = {
@@ -138,8 +139,7 @@ async function handleApi(request, response, url, quiz, vk) {
     const profile = request.headers['x-archive-profile'];
     if (request.method === 'DELETE' && path === '/api/player' && vk.deletion) {
       if (!vk.verify(request.headers.authorization,900)) throw new RequestError(401,'Откройте игру заново для удаления данных.');
-      const erase = () => vk.deletion.deletePlayer(vk.appId,userId,profile);
-      await (vk.leaderboard ? vk.leaderboard.beforeDeletion(profile,erase) : erase());
+      await vk.deletion.deletePlayer(vk.appId,userId,profile);
       return json(response,200,{deleted:true});
     }
     const legal = vk.legal;
@@ -165,6 +165,7 @@ async function handleApi(request, response, url, quiz, vk) {
     if (loadProgress) return json(response, 200, {
       ...await quiz.progress(player), communitySupport:vk.communitySupport, paymentAdmin:vk.admin.allowed(userId),
       paymentMode:vk.orders.mode(userId), settingsProfile:player, legalDocuments:legal?.documents, deletionEnabled:Boolean(vk.deletion),
+      vkFriendsConsent:vk.leaderboard ? await vk.leaderboard.hasConsent(player) : undefined,
       firstRoundAnalytics:vk.analytics ? await vk.analytics.state(player) : undefined,
       notifications:vk.notifications
         ? await vk.notifications.visit(player,url.searchParams.get('zone'),request.headers.authorization) : undefined,
@@ -198,6 +199,10 @@ async function handleApi(request, response, url, quiz, vk) {
   if (request.method === 'POST' && path === '/api/rankings/vk-friends') {
     if (!vk?.leaderboard) throw new RequestError(503, 'Таблица VK пока недоступна.');
     return json(response, 200, { score: await vk.leaderboard.sync(player) });
+  }
+  if (request.method === 'PUT' && path === '/api/rankings/vk-friends/consent') {
+    if (!vk?.leaderboard) throw new RequestError(503, 'Таблица VK пока недоступна.');
+    return json(response, 200, await vk.leaderboard.setConsent(player, (await readJson(request)) ?? {}));
   }
   if (request.method === 'GET' && path === '/api/rankings') return json(response, 200, await quiz.rankings(player));
   if (request.method === 'POST' && path === '/api/day-entry') return json(response, 200, await quiz.dayEntry(player));
@@ -275,7 +280,7 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
     deletion: await openDeletionJournal(database,vkConfig.deletionJournal),
     admin:paymentAdmin(database,vkConfig), orders:createOrders(database,vkConfig), communitySupport:vkConfig.communitySupport===true,
     verify: createVkLaunchVerifier(appId, secret, now),
-    leaderboard: serviceKey?.trim() ? createVkLeaderboard(database, (userId, score) => publishScore(serviceKey.trim(), userId, score)) : null,
+    leaderboard: serviceKey?.trim() ? createVkLeaderboard(database, (userId, score) => publishScore(serviceKey.trim(), userId, score), now) : null,
   } : null;
   if (tunnelHost && (!vk || !/^[a-z0-9][a-z0-9.-]+(?::\d+)?$/i.test(tunnelHost))) {
     throw new Error('В VK_TUNNEL_HOST укажите имя тестового хоста без протокола и пути.');

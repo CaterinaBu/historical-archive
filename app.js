@@ -7,6 +7,7 @@ import { quizProgress } from './progress-api.js';
 import { describeResult, makeStoryImage } from './publication.js';
 import { audioDefaults, balanceFinds, collectionFinds, localFindIds, trainingSections } from './content/profile-rules.js';
 import { packs, hintInfo, researchProducts } from './content/shop-rules.js';
+import { vkFriendsConsentText, vkFriendsConsentVersion } from './content/vk-friends-consent.js';
 import { collectionLesson } from './content/collection-training.js';
 
 const DATA = await loadArchiveContent();
@@ -119,9 +120,12 @@ let standingsError = false;
 let observedServerDay = moscowDay();
 
 let openingVkLeaderboard = false;
+let vkFriendsConsent = false;
+let revokingVkFriendsConsent = false;
 
-async function openVkLeaderboard() {
-  if (!vkLaunch || openingVkLeaderboard) return;
+async function openVkLeaderboard(accept = false) {
+  if (!vkLaunch || openingVkLeaderboard || accountDeleted) return;
+  const origin = route;
   openingVkLeaderboard = true;
   render(false);
   try {
@@ -132,18 +136,51 @@ async function openVkLeaderboard() {
       showDialog('vk-leaderboard-unavailable','Рейтинг друзей',note('В этой версии VK таблица друзей недоступна','')+button('Закрыть','dismiss'));
       return;
     }
+    if (accept) {
+      if (modalKey !== 'vk-friends-consent') return;
+      vkFriendsConsent = (await quizProgress.vkFriendsConsent(true, vkFriendsConsentVersion)).enabled;
+      if (modalKey !== 'vk-friends-consent' || accountDeleted) return;
+      closeDialog(false);
+    }
     const {score} = await quizProgress.vkLeaderboard();
+    vkFriendsConsent = score !== null;
+    if (route !== origin || accountDeleted) return;
+    if (!vkFriendsConsent) {
+      showDialog('vk-friends-consent','Участие в рейтинге друзей',`
+        ${vkFriendsConsentText.map(text=>`<p>${label(text)}</p>`).join('')}
+        <div class="buttons">
+          ${button('Разрешить и открыть рейтинг','allow-vk-friends-ranking')}
+          ${button('Отмена','dismiss',{style:'btn secondary'})}
+        </div>`);
+      return;
+    }
     const result = await bridge.send(event,{user_result:score});
     if (!result?.success) throw new Error('VK не открыл таблицу друзей.');
   } catch (error) {
     const code=error?.error_data?.error_code ?? error?.status;
     console.debug('Не удалось открыть таблицу друзей VK',Number.isInteger(code)?code:'без кода');
     showDialog('vk-leaderboard-unavailable','Рейтинг друзей',
-      note(error?.status === 503 ? 'Таблица VK пока недоступна.' : 'Не удалось открыть таблицу VK. Попробуйте ещё раз.','')
+      note(error?.status === 503 ? 'Таблица VK пока недоступна.' :
+        error?.status === 409 ? error.message : 'Не удалось открыть таблицу VK. Попробуйте ещё раз.','')
         +button('Закрыть','dismiss'));
   } finally {
     openingVkLeaderboard = false;
     if (route.page === 'ratings') render(false);
+  }
+}
+
+async function revokeVkFriendsConsent() {
+  if (!vkFriendsConsent || revokingVkFriendsConsent) return;
+  revokingVkFriendsConsent = true;
+  render(false);
+  try {
+    vkFriendsConsent = (await quizProgress.vkFriendsConsent(false)).enabled;
+    announces('Участие в рейтинге друзей отключено.');
+  } catch {
+    announces('Не удалось отключить участие в рейтинге друзей. Попробуйте снова.');
+  } finally {
+    revokingVkFriendsConsent = false;
+    if (route.page === 'settings') render(false);
   }
 }
 
@@ -2246,6 +2283,11 @@ function settings() {
     <label class="setting volume"><span>Громкость музыки</span><input type="range" min="0" max="100" value="${state.musicVolume}" data-volume="musicVolume"></label>
     <label class="setting volume"><span>Громкость эффектов</span><input type="range" min="0" max="100" value="${state.effectsVolume}" data-volume="effectsVolume"></label>
    </section>${notificationSettings()}
+   ${vkFriendsConsent ? `
+    <section class="surface stack"><h2>Рейтинг друзей в VK</h2>
+      <p class="small subtle">${label('Можно отозвать согласие на передачу новых результатов ВКонтакте.')}</p>
+      ${button('Отключить участие','revoke-vk-friends-ranking',{style:'btn secondary',disabled:revokingVkFriendsConsent})}
+    </section>` : ''}
    ${firstRoundAnalytics && (firstRoundAnalytics.enabled || firstRoundAnalytics.eligible && !state.started) ? `
     <section class="surface stack"><h2>Аналитика первой партии</h2>
       <p class="small subtle">${label('В общую статистику попадают только этапы первой партии. При отключении записи аналитики удаляются.')}</p>
@@ -2528,6 +2570,8 @@ const actions = { double:doubleReward,
   'rating-tab':id=>nextLocal({tab:id},'rating-tab'),
   'rankings-retry':()=>{void loadRankings();},
   'vk-friends-ranking':()=>{void openVkLeaderboard();},
+  'allow-vk-friends-ranking':()=>{void openVkLeaderboard(true);},
+  'revoke-vk-friends-ranking':()=>{void revokeVkFriendsConsent();},
   payments:()=>payments(paymentSearch,paymentCursor),
   'all-payments':()=>payments(''), 'more-payments':id=>payments(paymentSearch,id),
   'search-payments':()=>payments(modal.querySelector('#order-search').value.trim()),
@@ -2575,6 +2619,7 @@ export async function startArchive(key, onStorageError, initialProgress) {
     storageKey = progress?.settingsProfile ? `${key}-${progress.settingsProfile}` : key;
     legalDocuments = progress?.legalDocuments;
     firstRoundAnalytics = progress?.firstRoundAnalytics;
+    vkFriendsConsent = progress?.vkFriendsConsent === true;
     notificationPreferences = progress?.notifications;
     deletionEnabled = progress?.deletionEnabled === true;
     paymentMode=progress?.paymentMode;

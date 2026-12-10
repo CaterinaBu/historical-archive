@@ -52,13 +52,12 @@ function showLegalDocuments(documents, proceed, message = '') {
     ['agreement','пользовательское соглашение',' и подтверждаете, что ознакомились с '],
     ['privacy','политикой конфиденциальности','.'],
   ]) {
-    const {url,version} = documents[key];
+    const {url} = documents[key];
     const link = document.createElement('a');
     link.href = url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
     link.textContent = name;
-    link.title = `Версия ${version}`;
     text.append(link,suffix);
   }
 

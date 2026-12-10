@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { openDatabase } from '../server/database.js';
 import { createArchiveServer } from '../server/index.js';
+import { vkFriendsConsentVersion } from '../content/vk-friends-consent.js';
 
 async function launch(database, now, vk) {
   const server = await createArchiveServer(database, now, vk);
@@ -499,7 +500,7 @@ test('daily game survives Moscow midnight and credits each account and day once'
   }
 });
 
-test('VK friends leaderboard publishes only the authenticated account reputation and retries failures', async () => {
+test('VK friends leaderboard publishes only with current consent and revocation stops automatic updates', async () => {
   const database = await openDatabase({ directory: 'memory://' });
   const date = new Date('2026-12-04T13:05:00Z');
   const appId = '11000001';
@@ -520,17 +521,45 @@ test('VK friends leaderboard publishes only the authenticated account reputation
     const start = user => api(server,'progress',launchFor(user));
     const send = (user,status = 200) => api(server,'rankings/vk-friends',{...launchFor(user),method:'POST',
       body:{score:900,userId:'1002'},status});
+    const consent = (user,enabled,status = 200,version = vkFriendsConsentVersion) => api(server,'rankings/vk-friends/consent',
+      {...launchFor(user),method:'PUT',body:{enabled,version},status});
+    const finishRound = async user => {
+      const id = randomUUID();
+      await api(server,`quiz/${id}`,{...launchFor(user),method:'PUT'});
+      const questions = await questionsFromDatabase(database,id);
+      for (const [position, question] of questions.entries()) {
+        await api(server,`quiz/${id}/answer`,{...launchFor(user),method:'POST',body:{position,choice:question.right}});
+      }
+    };
     const {payload:player} = await start('1001');
     await start('1002');
     await api(server,'rankings/vk-friends',{method:'POST',status:401});
-    assert.deepEqual((await send('1001')).payload,{score:0});
+    assert.equal(player.vkFriendsConsent,false);
+    await finishRound('1001');
+    assert.deepEqual((await send('1001')).payload,{score:null});
+    assert.equal((await start('1001')).payload.reputation,10);
     assert.deepEqual(posted,[]);
-    await database.query('UPDATE archive_players SET reputation = 7 WHERE id = $1',[player.settingsProfile]);
+
+    await consent('1001',true,409,'outdated');
+    assert.deepEqual((await send('1001')).payload,{score:null});
+    assert.deepEqual((await consent('1001',true)).payload,{enabled:true});
+    assert.equal((await start('1001')).payload.vkFriendsConsent,true);
+    const {rows: [accepted]} = await database.query(`SELECT vk_friends_consented_at, vk_friends_consent_version
+      FROM archive_players WHERE id = $1`,[player.settingsProfile]);
+    assert.equal(accepted.vk_friends_consent_version,vkFriendsConsentVersion);
+    assert.equal(+accepted.vk_friends_consented_at,+date);
     await send('1001',503);
-    assert.deepEqual((await send('1001')).payload,{score:7});
-    assert.deepEqual((await send('1001')).payload,{score:7});
-    assert.deepEqual((await send('1002')).payload,{score:0});
-    assert.deepEqual(posted,[{key:'service-key-test',userId:'1001',score:7},{key:'service-key-test',userId:'1001',score:7}]);
+    assert.deepEqual((await send('1001')).payload,{score:10});
+    await finishRound('1001');
+    assert.deepEqual((await send('1001')).payload,{score:20});
+    assert.deepEqual((await send('1002')).payload,{score:null});
+
+    assert.deepEqual((await consent('1001',false)).payload,{enabled:false});
+    assert.equal((await start('1001')).payload.vkFriendsConsent,false);
+    await finishRound('1001');
+    assert.equal((await start('1001')).payload.reputation,30);
+    assert.deepEqual((await send('1001')).payload,{score:null});
+    assert.deepEqual(posted,[10,10,20].map(score=>({key:'service-key-test',userId:'1001',score})));
   } finally {
     await server?.close();
     await database.close();
