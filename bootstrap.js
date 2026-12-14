@@ -76,9 +76,21 @@ function showLegalDocuments(documents, proceed, message = '') {
   });
 }
 
-async function loadVkProgress() {
+async function fetchVkProgress(withTimeout, bridgeReady) {
   try {
     return await quizProgress.load();
+  } catch (error) {
+    if (error.status !== 401 || !await bridgeReady) throw error;
+
+    const refreshed = await withTimeout(quizProgress.refreshVkLaunch(), 5000).catch(() => false);
+    if (!refreshed) throw error;
+    return quizProgress.load();
+  }
+}
+
+async function loadVkProgress(withTimeout, bridgeReady) {
+  try {
+    return await fetchVkProgress(withTimeout, bridgeReady);
   } catch (error) {
     if (error.status !== 428 || !error.legalDocuments) throw error;
     return new Promise(resolve => showLegalDocuments(error.legalDocuments,resolve));
@@ -105,7 +117,7 @@ export async function startArchivePage(showStatus, withTimeout, bridgeReady) {
     let progress;
     if (vkLaunch) {
       showStatus(undefined, 'Проверяем вход через ВКонтакте…');
-      try {progress = await loadVkProgress();} catch (error) {
+      try {progress = await loadVkProgress(withTimeout, bridgeReady);} catch (error) {
         onStorageError(error);
         return false;
       }

@@ -1,5 +1,5 @@
 const vkLaunch = document.body.dataset.platform === 'vk';
-const vkParams = vkLaunch ? window.location.search.slice(1) : '';
+let vkParams = vkLaunch ? window.location.search.slice(1) : '';
 let vkProfile;
 const timeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Moscow';
 
@@ -22,6 +22,27 @@ async function request(path, method = 'GET', body, keepalive = false, ticket) {
 }
 
 export const quizProgress = {
+  async refreshVkLaunch() {
+    const launch = await window.vkBridge.send('VKWebAppGetLaunchParams');
+    if (typeof launch?.sign !== 'string' || !launch.sign ||
+        !Number.isSafeInteger(launch.vk_ts) || launch.vk_ts <= 0) return false;
+
+    const previous = new URLSearchParams(vkParams);
+    if (launch.vk_ts <= Number(previous.get('vk_ts'))) return false;
+    for (const key of ['vk_app_id', 'vk_user_id']) {
+      const value = String(launch[key] ?? '');
+      if (!value || (previous.has(key) && previous.get(key) !== value)) return false;
+    }
+
+    const fresh = new URLSearchParams({ sign:launch.sign });
+    for (const [key, value] of Object.entries(launch)) {
+      if (key.startsWith('vk_') && (typeof value === 'string' || typeof value === 'number')) {
+        fresh.set(key, value);
+      }
+    }
+    vkParams = fresh.toString();
+    return true;
+  },
   async load() {
     const progress = await request(vkLaunch ? 'progress?' + new URLSearchParams({ zone:timeZone() }) : 'progress');
     vkProfile = progress.settingsProfile;
