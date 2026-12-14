@@ -141,10 +141,19 @@ async function handleApi(request, response, url, quiz, vk, checkRequestRate) {
       return json(response,200,{deleted:true});
     }
     const legal = vk.legal;
+    const progressFor = async playerId => ({
+      ...await quiz.progress(playerId), communitySupport:vk.communitySupport, paymentAdmin:vk.admin.allowed(userId),
+      paymentMode:vk.orders.mode(userId), settingsProfile:playerId, legalDocuments:legal?.documents, deletionEnabled:Boolean(vk.deletion),
+      vkFriendsConsent:vk.leaderboard ? await vk.leaderboard.hasConsent(playerId) : undefined,
+      firstRoundAnalytics:vk.analytics ? await vk.analytics.state(playerId) : undefined,
+      notifications:vk.notifications
+        ? await vk.notifications.visit(playerId,url.searchParams.get('zone'),request.headers.authorization) : undefined,
+    });
     if (request.method === 'POST' && path === '/api/legal/accept' && legal) {
-      const accepted = await legal.accept(connection => quiz.vkPlayer(vk.appId,userId,true,connection),payload());
-      if (!accepted) return json(response,409,{error:'Документы обновились. Ознакомьтесь с новыми версиями.',legalDocuments:legal.documents});
-      return json(response,200,{accepted:true});
+      const acceptedPlayer = await legal.accept(connection => quiz.vkPlayer(vk.appId,userId,true,connection),payload());
+      if (!acceptedPlayer) return json(response,409,{error:'Документы обновились. Ознакомьтесь с новыми версиями.',legalDocuments:legal.documents});
+      const progress = url.searchParams.get('progress') === '1' ? await progressFor(acceptedPlayer) : undefined;
+      return json(response,200,{accepted:true,progress});
     }
     if (vk.deletion && !loadProgress && !profile) throw new RequestError(409,'Откройте игру заново.');
     player = await quiz.vkPlayer(vk.appId, userId, loadProgress && !legal && !profile);
@@ -166,14 +175,7 @@ async function handleApi(request, response, url, quiz, vk, checkRequestRate) {
         return json(response,200,{dismissed:true});
       }
     }
-    if (loadProgress) return json(response, 200, {
-      ...await quiz.progress(player), communitySupport:vk.communitySupport, paymentAdmin:vk.admin.allowed(userId),
-      paymentMode:vk.orders.mode(userId), settingsProfile:player, legalDocuments:legal?.documents, deletionEnabled:Boolean(vk.deletion),
-      vkFriendsConsent:vk.leaderboard ? await vk.leaderboard.hasConsent(player) : undefined,
-      firstRoundAnalytics:vk.analytics ? await vk.analytics.state(player) : undefined,
-      notifications:vk.notifications
-        ? await vk.notifications.visit(player,url.searchParams.get('zone'),request.headers.authorization) : undefined,
-    });
+    if (loadProgress) return json(response, 200, await progressFor(player));
   } else {
     player = request.headers.cookie?.match(playerCookie)?.[1];
   }

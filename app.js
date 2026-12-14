@@ -553,7 +553,7 @@ modal.addEventListener('cancel', event => {event.preventDefault();closeDialog();
 function promptForAudio() {
   if (state.audioConfigured) return;
   showDialog('first-audio','Настроим звук?',`<p>${label('Выберите, что будет звучать в архиве. Изменить выбор можно в настройках.')}</p>
-    <div class="stack compact first-audio-options">${audioCheckbox('music','Музыка',true)}${audioCheckbox('effects','Звуковые эффекты',false)}</div>
+    <div class="stack compact first-audio-options">${audioCheckbox('music','Музыка',audioDefaults.music)}${audioCheckbox('effects','Звуковые эффекты',audioDefaults.effects)}</div>
     ${firstRoundAnalytics?.eligible && !firstRoundAnalytics.enabled && !state.started ? `<div class="stack compact">
       <label class="setting">${label('Разрешаю аналитику первой партии')}<input type="checkbox" name="analytics"></label>
       <p class="small subtle">${label('Это по желанию. Собираем только этапы прохождения для общей статистики. Чтобы отключить аналитику, откройте «Настройки» по значку шестерёнки вверху экрана и нажмите «Отключить аналитику».')}</p>
@@ -2424,7 +2424,7 @@ function about() {
    <p>${label('Игра дня посвящена одной личности. Новое задание открывается в 00:00 МСК. Начатое задание можно закончить после полуночи.')}</p></div>
    <div class="stack compact small subtle">
      <p>${label('Портреты исторических личностей созданы с помощью искусственного интеллекта и представляют собой художественные интерпретации их внешности.')}</p>
-     <p>${label('Музыка «Walking Along», Kevin MacLeod (incompetech.com). В игре фрагмент зациклен с плавным переходом.')}</p>
+     <p>${label('Музыка «Walking Along», Kevin MacLeod (incompetech.com). Запись сокращена и зациклена с плавным переходом.')}</p>
      <p>Источник · https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100020<br>Лицензия CC BY 4.0 · https://creativecommons.org/licenses/by/4.0/</p>
    </div>
    ${legalDocuments ? `<section class="surface stack compact"><h2>Документы</h2>

@@ -1,6 +1,7 @@
 export function createArchiveAudio(files) {
   const AudioContextClass=window.AudioContext||window.webkitAudioContext;
   const buffers=new Map();
+  const loading=new Set();
   const effects=new Set();
   let context;
   let musicGain;
@@ -43,8 +44,23 @@ export function createArchiveAudio(files) {
     nextCue=0;
   }
 
-  function update(settings=options) {
-    options=settings;
+  function loadEnabledAudio() {
+    if (hidden() || !soundEnabled()) return;
+    for (const [kind,file] of Object.entries(files)) {
+      if (!(kind==='background'?options.music:options.effects) || buffers.has(kind) || loading.has(kind)) continue;
+      loading.add(kind);
+      void fetch(file.src).then(response=>{
+        if (!response.ok) throw new Error(`Cannot load audio (HTTP ${response.status})`);
+        return response.arrayBuffer();
+      }).then(bytes=>context.decodeAudioData(bytes)).then(buffer=>{
+        if (file.loop) crossfadeLoop(buffer,file.loop);
+        buffers.set(kind,buffer);
+        applyPlayback();
+      }).catch(()=>{}).finally(()=>loading.delete(kind));
+    }
+  }
+
+  function applyPlayback() {
     if (!context || !options) return;
     const musicEnabled=options.audioConfigured&&options.music;
     musicGain.gain.setTargetAtTime(musicLevel(options.musicVolume),context.currentTime,.03);
@@ -66,6 +82,13 @@ export function createArchiveAudio(files) {
     background.start(soundtrackStart,background.loopStart);
   }
 
+  function update(settings) {
+    options=settings;
+    if (!context) return;
+    loadEnabledAudio();
+    applyPlayback();
+  }
+
   function unlock(settings) {
     options=settings;
     if (!AudioContextClass || hidden() || !soundEnabled()) return;
@@ -77,14 +100,6 @@ export function createArchiveAudio(files) {
       effectsGain.gain.value=options.effectsVolume*effectsGainPerPercent;
       musicGain.connect(context.destination);
       effectsGain.connect(context.destination);
-      for (const [kind,file] of Object.entries(files)) {
-        fetch(file.src).then(response=>response.arrayBuffer()).then(bytes=>context.decodeAudioData(bytes))
-          .then(buffer=>{
-            if (file.loop) crossfadeLoop(buffer,file.loop);
-            buffers.set(kind,buffer);
-            update();
-          }).catch(()=>{});
-      }
     }
     visibility();
   }
@@ -113,15 +128,16 @@ export function createArchiveAudio(files) {
     if (!context || context.state==='closed') return;
     const pause=hidden();
     if (pause) stopEffects();
+    else loadEnabledAudio();
     if (changingPlayback) return;
     if (pause ? context.state==='suspended' : context.state==='running' || !soundEnabled()) {
-      if (!pause) update();
+      if (!pause) applyPlayback();
       return;
     }
     changingPlayback=true;
     const change=pause?context.suspend():context.resume();
     change.then(()=>{
-      if (!hidden()) update();
+      if (!hidden()) applyPlayback();
     }).catch(()=>{}).finally(()=>{
       changingPlayback=false;
       if (pause!==hidden()) visibility();

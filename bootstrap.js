@@ -59,11 +59,11 @@ function showLegalDocuments(documents, proceed, message = '') {
     submit.disabled = true;
     status.textContent = '';
     try {
-      await quizProgress.acceptLegal({
+      const progress = await quizProgress.acceptLegal({
         agreementVersion:documents.agreement.version,
         privacyVersion:documents.privacy.version,
       });
-      proceed(await quizProgress.load());
+      proceed(progress ?? await quizProgress.load());
     } catch (error) {
       if ((error.status === 409 || error.status === 428) && error.legalDocuments) {
         showLegalDocuments(error.legalDocuments,proceed,'Документы обновились. Ознакомьтесь с новыми версиями.');

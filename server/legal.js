@@ -25,12 +25,12 @@ export function createLegalAcceptance(database, {agreementUrl, agreementVersion,
     },
     async accept(playerFor, submitted) {
       if (submitted?.agreementVersion !== agreementVersion || submitted?.privacyVersion !== privacyVersion) return false;
-      await database.transaction(async connection => {
+      return database.transaction(async connection => {
         const player = await playerFor(connection);
         await connection.query(`INSERT INTO archive_legal_acceptances (player_id, agreement_version, privacy_version)
           VALUES ($1,$2,$3) ON CONFLICT DO NOTHING`,[player,...versions]);
+        return player;
       });
-      return true;
     },
   };
 }

@@ -49,7 +49,7 @@ export function createArchiveContent(dataset, story, salaryJokes, avatars, audio
   const portraitManifest = new Map(avatars.map(person => [person.id, person]));
   const images = {
     ...findAssets,
-    'workdesk-hero': 'assets/illustrations/workdesk-hero.png',
+    'workdesk-hero': 'assets/illustrations/workdesk-hero.webp',
   };
   for (const { id } of dataset.categories) images[id] = `assets/category-icons/${id}.png`;
   for (const id of Object.keys(people)) images[id] = `assets/portraits/${id}.webp`;

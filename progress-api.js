@@ -28,7 +28,11 @@ export const quizProgress = {
     return progress;
   },
   deletePlayer: () => request('player','DELETE'),
-  acceptLegal: versions => request('legal/accept','POST',versions),
+  async acceptLegal(versions) {
+    const {progress} = await request('legal/accept?' + new URLSearchParams({progress:'1',zone:timeZone()}),'POST',versions);
+    if (progress) vkProfile = progress.settingsProfile;
+    return progress;
+  },
   analyticsConsent: enabled => request('first-round-analytics/consent','POST',{enabled}),
   analyticsEvent: (event,roundId) => request('first-round-analytics/event','POST',{event,roundId},true),
   analyticsReport: () => request('admin/first-round-analytics'),

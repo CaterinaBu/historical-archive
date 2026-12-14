@@ -126,8 +126,14 @@ test('VK progress requires the current documents and records each accepted versi
     await accept({agreementVersion:'v1'},409);
     const {rows:[uncreated]} = await database.query('SELECT count(*)::int AS count FROM archive_players');
     assert.equal(uncreated.count,0);
-    await Promise.all([accept(versions),accept(versions)]);
+    const [, {payload: accepted}] = await Promise.all([
+      accept(versions),
+      api(server,'legal/accept?progress=1&zone=Asia%2FNovosibirsk',{method:'POST',authorization,body:versions}),
+    ]);
     const {payload:progress} = await api(server,'progress',{authorization});
+    assert.deepEqual(accepted,{accepted:true,progress});
+    const {payload:legacy} = await accept(versions);
+    assert.deepEqual(legacy,{accepted:true});
     assert.deepEqual(progress.inventory, { exclude:3, retry:3, expert:3 });
     assert.equal(progress.legalDocuments.privacy.version,'v1');
     const {rows:[first]} = await database.query('SELECT * FROM archive_legal_acceptances');

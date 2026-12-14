@@ -36,12 +36,17 @@ test('VK and tab visibility both pause sound, including during a pending resume'
     delete globalThis.window;
     delete globalThis.document;
   });
-  t.mock.method(globalThis,'fetch',async()=>({arrayBuffer:async()=>new ArrayBuffer(0)}));
+  const downloads = [];
+  t.mock.method(globalThis,'fetch',async url=>{
+    downloads.push(url);
+    return {ok:true,arrayBuffer:async()=>new ArrayBuffer(0)};
+  });
 
-  const sound = createArchiveAudio({
+  const files = {
     background:{src:'/music',loop:{start:1,end:3,crossfade:.2,cueInterval:1,cuePhase:0}},
     correct:{src:'/effect'},
-  });
+  };
+  const sound = createArchiveAudio(files);
   const options = {audioConfigured:true,music:true,effects:true,musicVolume:40,effectsVolume:60};
   const finish = async state => {
     assert.equal(context.changes.length,1);
@@ -55,8 +60,16 @@ test('VK and tab visibility both pause sound, including during a pending resume'
   sound.unlock(options);
   assert.equal(context,undefined);
   sound.setViewHidden(false);
+  sound.unlock({...options,music:false,effects:false});
+  assert.deepEqual(downloads,[]);
+  sound.unlock({...options,effects:false});
+  sound.unlock({...options,effects:false});
+  await setImmediate();
+  assert.deepEqual(downloads,['/music']);
+  sound.update(options);
   sound.unlock(options);
   await setImmediate();
+  assert.deepEqual(downloads,['/music','/effect']);
   sound.play('correct');
   const [music,effect] = context.sources;
   assert.equal(context.sources.length,2);
@@ -87,4 +100,10 @@ test('VK and tab visibility both pause sound, including during a pending resume'
   sound.setViewHidden(false);
   assert.equal(music.stopped,true);
   assert.equal(context.changes.length,0);
+
+  const effectsOnly = createArchiveAudio(files);
+  effectsOnly.unlock({...options,music:false});
+  await setImmediate();
+  assert.deepEqual(downloads,['/music','/effect','/effect']);
+  assert.equal(context.sources.length,0);
 });

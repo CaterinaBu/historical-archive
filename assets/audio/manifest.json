@@ -1,13 +1,13 @@
 {
   "files": [
     {
-      "file": "walking-along.mp3",
+      "file": "walking-along-loop.mp3",
       "role": "background",
-      "duration_seconds": 143.517,
+      "duration_seconds": 131.030,
       "source": "Kevin MacLeod — Walking Along",
       "source_url": "https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100020",
       "source_license": "CC-BY-4.0",
-      "sha256": "514aa7f49fe774bd64bdbd1fac2cfae945dd4de6c970e15deec2ae7e12ff4097"
+      "sha256": "9d4d1b506a0302d90d894c2c1da46e945dc83924ce9c7be5d569dd7a60c4f4e0"
     },
     {
       "file": "correct.wav",
@@ -38,6 +38,6 @@
     }
   ],
   "music_attribution": "\"Walking Along\" Kevin MacLeod (incompetech.com) — Creative Commons Attribution 4.0 International, https://creativecommons.org/licenses/by/4.0/",
-  "music_modifications": "Original supplied MP3, unchanged.",
+  "music_modifications": "Trimmed and re-encoded for the in-game loop.",
   "sample_license_url": "https://creativecommons.org/publicdomain/zero/1.0/"
 }
