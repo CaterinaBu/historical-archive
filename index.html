@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Исторический архив</title>
+<link rel="modulepreload" href="./bootstrap.js">
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -31,8 +32,8 @@
   const retry = screen.querySelector('button');
   retry.addEventListener('click', () => location.reload());
 
-  function showStatus(errorMessage) {
-    status.textContent = errorMessage ?? 'Загружаем архив…';
+  function showStatus(errorMessage, loadingMessage = 'Загружаем архив…') {
+    status.textContent = errorMessage ?? loadingMessage;
     indicator.hidden = Boolean(errorMessage);
     retry.hidden = !errorMessage;
     if (!screen.isConnected) app.replaceChildren(screen);
@@ -56,11 +57,15 @@
       document.head.append(script);
     });
     if (!window.vkBridge?.send) throw new Error('VK Bridge did not initialize');
+    window.vkBridge.send('VKWebAppInit').catch(() => console.warn('VK Bridge не подтвердил запуск.'));
   }
 
-  const scripts = Promise.all([import('./bootstrap.js'), loadVkBridge()]);
-  withTimeout(scripts, 20000)
-    .then(([{ startArchivePage }]) => startArchivePage(showStatus, withTimeout))
+  const bridgeReady = withTimeout(loadVkBridge(), 20000).then(() => true, error => {
+    console.error(error);
+    return false;
+  });
+  withTimeout(import('./bootstrap.js'), 20000)
+    .then(({ startArchivePage }) => startArchivePage(showStatus, withTimeout, bridgeReady))
     .catch(error => {
       console.error(error);
       showStatus('Не удалось загрузить архив. Попробуйте ещё раз.');

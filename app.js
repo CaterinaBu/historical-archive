@@ -1,5 +1,5 @@
 import { bannerPosition, deskBanner, available, displayAd } from './ads.js';
-import { loadArchiveContent } from './content/load.js';
+import { loadArchiveContent, loadChapterCards } from './content/load.js';
 import { createArchiveAudio } from './audio.js';
 import { displayField } from './daily.js';
 import { createDailyQuiz, createQuizBank, sample } from './questions.js';
@@ -1704,6 +1704,29 @@ function storyLine() {
 }
 const allChapters = Object.fromEntries(DATA.story.storylines.flatMap(line=>line.chapters.map((ch,index)=>
   [ch.id,{...ch,line:line.title,nextId:line.chapters[index+1]?.id}])));
+const chapterLoads = new Map();
+function chapterContent(id) {
+  const chapter = id === 'finale' ? DATA.story.finale : allChapters[id];
+  if (chapter.cards) return { cards: chapter.cards };
+  if (chapterLoads.has(id)) return chapterLoads.get(id);
+  const entry = {};
+  chapterLoads.set(id, entry);
+  void loadChapterCards(id).then(cards => {
+    entry.cards = cards;
+  }, error => {
+    entry.failed = true;
+    console.error(error);
+  }).then(() => {
+    if (route.page === 'chapter' && route.id === id) render(false);
+    if (modal.open && modalKey === 'chapter-preview' && state.pendingChapters[0] === id) chapterPreview(0);
+  });
+  return entry;
+}
+function chapterLoading(entry, retry) {
+  const message = entry.failed ? 'Не удалось загрузить главу.' : 'Загружаем главу…';
+  return `<div class="stack compact"><p role="status">${message}</p>${entry.failed ?
+    button('Повторить', retry, {style:'btn secondary'}) : ''}</div>`;
+}
 function nextOpenChapter(id) {
   const nextId=allChapters[id]?.nextId;
   return nextId&&state.openChapters[nextId]?nextId:null;
@@ -1716,12 +1739,17 @@ function chapterNotice(id) {
     <div class="buttons">${button('Позже','dismiss',{style:'btn secondary'})}${button('Читать главу','chapter-preview',{id:0,icon:'story'})}</div>`);
 }
 function chapterPreview(index) {
-  const chapter=allChapters[state.pendingChapters[0]];
-  if (!chapter?.cards[index]) return;
-  const end=index===chapter.cards.length-1;
+  const id=state.pendingChapters[0];
+  const chapter=allChapters[id];
+  if (!chapter) return;
+  const entry=chapterContent(id);
+  const cards=entry.cards;
+  if (!cards) return showDialog('chapter-preview',chapter.title,chapterLoading(entry,'retry-chapter-preview'));
+  if (!cards[index]) return;
+  const end=index===cards.length-1;
   showDialog('chapter-preview',chapter.title,`
-    <p class="kicker">${label(`${chapter.line} · ${index+1} из ${chapter.cards.length}`)}</p>
-    ${speech(chapter.cards[index])}
+    <p class="kicker">${label(`${chapter.line} · ${index+1} из ${cards.length}`)}</p>
+    ${speech(cards[index])}
     <div class="buttons">${index?button('Назад','chapter-preview',{id:index-1,style:'btn secondary'}):''}
       ${button(end?'Продолжить':'Следующая карточка',end?'chapter-preview-done':'chapter-preview',{id:index+1})}</div>`);
 }
@@ -1735,13 +1763,16 @@ function markChapterRead(id) {
 function readChapter() {
   const finish=route.id==='finale';
   const chapter=finish?DATA.story.finale:allChapters[route.id];
-  const index=route.card || 0;
-  const card=chapter.cards[index];
-  const end=index===chapter.cards.length-1;
-  const next=end?nextOpenChapter(route.id):null;
   const chapterTitle=finish?'Общий финал':chapter.title || `Глава ${chapter.number}`;
+  const entry=chapterContent(route.id);
+  const cards=entry.cards;
+  if (!cards) return `<div class="stack">${heading(chapterTitle)}${chapterLoading(entry,'retry-chapter')}</div>`;
+  const index=route.card || 0;
+  const card=cards[index];
+  const end=index===cards.length-1;
+  const next=end?nextOpenChapter(route.id):null;
   const endLabel=finish?(state.finaleRead?'Вернуться к сюжету':'Вернуться к работе'):'К списку глав';
-  return `<div class="stack">${heading(chapterTitle,card.title&&card.title!==chapterTitle?card.title:'',`${chapter.line||'Сюжет'} · ${index+1} из ${chapter.cards.length}`)}
+  return `<div class="stack">${heading(chapterTitle,card.title&&card.title!==chapterTitle?card.title:'',`${chapter.line||'Сюжет'} · ${index+1} из ${cards.length}`)}
    ${speech(card)}
    <div class="buttons chapter-actions">${index?button('Предыдущая карточка','chapter-step',{id:index-1,style:'btn secondary',icon:'left'}):''}
     ${button(end?endLabel:'Следующая карточка',end?'chapter-end':'chapter-step',{id:index+1,style:next?'btn secondary':'btn primary',icon:next?'left':'arrow'})}
@@ -1749,10 +1780,10 @@ function readChapter() {
    </div>`;
 }
 function advanceChapter() {
-  const current=allChapters[route.id];
   const next=route.page==='chapter'?nextOpenChapter(route.id):null;
-  if (!next||route.card!==current.cards.length-1) return;
-  markChapterRead(current.id);
+  const cards=next&&chapterContent(route.id).cards;
+  if (!cards||route.card!==cards.length-1) return;
+  markChapterRead(route.id);
   setRoute({page:'chapter',id:next,card:0},true);
   flushNotices();
 }
@@ -2595,7 +2626,9 @@ const actions = { double:doubleReward,
   'story-training-end':()=>finishSectionTraining('story'),
   line:id=>go('line',{id}),
   chapter:id=>go('chapter',{id,card:0}),
+  'retry-chapter':()=>{chapterLoads.delete(route.id);render(false);},
   'chapter-preview':id=>chapterPreview(Number(id)),
+  'retry-chapter-preview':()=>{chapterLoads.delete(state.pendingChapters[0]);chapterPreview(0);},
   'chapter-preview-done':()=>{markChapterRead(state.pendingChapters[0]);closeDialog();},
   'read-prologue':()=>go('intro-replay',{step:0,practice:{}}),
   finale:()=>go('chapter',{id:'finale',card:0}),

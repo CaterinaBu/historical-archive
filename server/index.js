@@ -7,6 +7,7 @@ import { extname } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { pathToFileURL } from 'node:url';
 import { archiveContentPaths, createArchiveContent } from '../content/load.js';
+import { createBrowserAsset, sendBrowserAsset, storyAssets } from './browser-assets.js';
 import { audioDefaults, localFindIds, trainingSections } from '../content/profile-rules.js';
 import { hintInfo, researchProducts } from '../content/shop-rules.js';
 import { openDatabase } from './database.js';
@@ -30,7 +31,7 @@ const shopRoute = new RegExp(`^/api/shop/(${uuid})$`);
 const roundIdPattern = new RegExp(`^${uuid}$`);
 const root = new URL('../', import.meta.url);
 const browserFiles = new Set([
-  'index.html', 'app.js', 'ads.js', 'bootstrap.js', 'audio.js', 'daily.js', 'questions.js', 'progress-api.js', 'publication.js', 'styles.css',
+  'app.js', 'ads.js', 'bootstrap.js', 'audio.js', 'daily.js', 'questions.js', 'progress-api.js', 'publication.js', 'styles.css',
   'content/load.js', 'content/finds.js', 'content/profile-rules.js', 'content/shop-rules.js', 'content/collection-training.js',
   'content/vk-friends-consent.js', 'content/starter-quiz.js',
   ...archiveContentPaths,
@@ -237,7 +238,7 @@ async function handleApi(request, response, url, quiz, vk, checkRequestRate) {
   throw new RequestError(405, 'Метод не поддерживается.');
 }
 
-async function serveBrowser(request, response, path, index, vkBridge) {
+async function serveBrowser(request, response, path, index, assets) {
   if (request.method !== 'GET' && request.method !== 'HEAD') throw new RequestError(405, 'Метод не поддерживается.');
   const name = path === '/' ? 'index.html' : path.slice(1);
   if (name === 'index.html') {
@@ -247,15 +248,16 @@ async function serveBrowser(request, response, path, index, vkBridge) {
     response.end(request.method === 'HEAD' ? undefined : index);
     return;
   }
-  const file = vkBridge && name === 'vendor/vk-bridge.js' ? vkBridge :
-    (browserFiles.has(name) || mediaFile.test(name)) ? new URL(name, root) : null;
-  if (!file) throw new RequestError(404, 'Файл не найден.');
+  const asset = assets.get(name);
+  if (asset) return sendBrowserAsset(request, response, asset);
+  if (!mediaFile.test(name)) throw new RequestError(404, 'Файл не найден.');
+  const file = new URL(name, root);
   const entry = await stat(file).catch(error => {
     if (error.code === 'ENOENT') throw new RequestError(404, 'Файл не найден.');
     throw error;
   });
   const etag = `W/"${entry.size.toString(16)}-${entry.mtimeMs.toString(16)}"`;
-  const headers = { 'Cache-Control': mediaFile.test(name) ? 'public, max-age=86400' : 'public, no-cache', ETag: etag };
+  const headers = { 'Cache-Control': 'public, max-age=86400', ETag: etag };
   if (request.headers['if-none-match']?.split(',').some(value => ['*', etag, etag.slice(2)].includes(value.trim()))) {
     response.writeHead(304, headers).end();
     return;
@@ -288,11 +290,18 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
   if (tunnelHost && (!vk || !/^[a-z0-9][a-z0-9.-]+(?::\d+)?$/i.test(tunnelHost))) {
     throw new Error('В VK_TUNNEL_HOST укажите имя тестового хоста без протокола и пути.');
   }
-  const read = name => readFile(new URL(name, root), 'utf8');
-  const [html, ...sources] = await Promise.all([read('index.html'), ...archiveContentPaths.map(read)]);
-  const vkBridge = vk ? new URL(import.meta.resolve('@vkontakte/vk-bridge/dist/browser.min.js')) : null;
+  const paths = new Map([...browserFiles].map(name => [name, new URL(name, root)]));
+  if (vk) paths.set('vendor/vk-bridge.js', new URL(import.meta.resolve('@vkontakte/vk-bridge/dist/browser.min.js')));
+  const [html, files] = await Promise.all([
+    readFile(new URL('index.html', root), 'utf8'),
+    Promise.all(Array.from(paths, async ([name, url]) => [name, await readFile(url)])),
+  ]);
+  const contents = new Map(files);
+  const archive = createArchiveContent(...archiveContentPaths.map(name => JSON.parse(contents.get(name))));
+  const assets = new Map(await Promise.all([...files, ...storyAssets(archive.story)].map(async ([name, body]) =>
+    [name, await createBrowserAsset(body, contentTypes[extname(name)])])));
   const index = html.replace('<body>', vk ? '<body data-progress="database" data-platform="vk">' : '<body data-progress="database">');
-  const quiz = createQuiz(database, createArchiveContent(...sources.map(source => JSON.parse(source))), now, vk?.analytics);
+  const quiz = createQuiz(database, archive, now, vk?.analytics);
   const checkRequestRate = createRequestRateLimit(vkConfig.requestClock);
 
   const server = createServer(async (request, response) => {
@@ -303,7 +312,7 @@ export async function createArchiveServer(database, now = () => new Date(), vkCo
       }
       const url = new URL(request.url, 'http://localhost');
       if (url.pathname.startsWith('/api/')) await handleApi(request, response, url, quiz, vk, checkRequestRate);
-      else await serveBrowser(request, response, url.pathname, index, vkBridge);
+      else await serveBrowser(request, response, url.pathname, index, assets);
     } catch (error) {
       if (response.headersSent || response.destroyed) return;
       if (error instanceof RequestError) {

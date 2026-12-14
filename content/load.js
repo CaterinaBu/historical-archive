@@ -76,9 +76,13 @@ export function createArchiveContent(dataset, story, salaryJokes, avatars, audio
   };
 }
 
+export const storyPath = 'content/dialogues/istoricheskiy_arhiv_dialogues.json';
+export const storyIndexPath = 'content/dialogues/story-index.json';
+export const chapterPath = id => `content/dialogues/chapters/${id}.json`;
+
 export const archiveContentPaths = [
   'data/historical_archive_data.json',
-  'content/dialogues/istoricheskiy_arhiv_dialogues.json',
+  storyPath,
   'content/salary/salary-jokes.json',
   'assets/avatars/manifest.json',
   'assets/audio/manifest.json',
@@ -86,5 +90,12 @@ export const archiveContentPaths = [
 
 export async function loadArchiveContent() {
   const signal = AbortSignal.timeout(40000);
-  return createArchiveContent(...await Promise.all(archiveContentPaths.map(path => loadJson(path, signal))));
+  const useStoryIndex = document.body.dataset.progress === 'database';
+  const sources = await Promise.all(archiveContentPaths.map(path =>
+    loadJson(useStoryIndex && path === storyPath ? storyIndexPath : path, signal)));
+  return createArchiveContent(...sources);
+}
+
+export function loadChapterCards(id) {
+  return loadJson(chapterPath(id), AbortSignal.timeout(15000));
 }

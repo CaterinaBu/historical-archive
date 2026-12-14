@@ -85,7 +85,7 @@ async function loadVkProgress() {
   }
 }
 
-export async function startArchivePage(showStatus, withTimeout) {
+export async function startArchivePage(showStatus, withTimeout, bridgeReady) {
   function onStorageError(error) {
     console.error(error);
     if (error.status === 429) {
@@ -104,12 +104,17 @@ export async function startArchivePage(showStatus, withTimeout) {
   async function start() {
     let progress;
     if (vkLaunch) {
-      window.vkBridge?.send('VKWebAppInit').catch(() => console.warn('VK Bridge не подтвердил запуск.'));
+      showStatus(undefined, 'Проверяем вход через ВКонтакте…');
       try {progress = await loadVkProgress();} catch (error) {
         onStorageError(error);
         return false;
       }
-      showStatus();
+      showStatus(undefined, 'Подключаем ВКонтакте…');
+      if (!await bridgeReady) {
+        showStatus('Не удалось подключить функции ВКонтакте. Попробуйте ещё раз.');
+        return false;
+      }
+      showStatus(undefined, 'Загружаем игру…');
     }
     const { startArchive } = await withTimeout(import('./app.js'), 45000);
     return await startArchive(storageKey, onStorageError, progress);
