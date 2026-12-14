@@ -113,9 +113,15 @@ async function handleApi(request, response, url, quiz, vk, checkRequestRate) {
   let player;
   if (vk && path==='/api/vk/orders' && request.method==='POST')
     return json(response,200,await vk.orders.notify(request));
-  const userId = vk?.verify(request.headers.authorization);
+  let launchRejection;
+  const userId = vk?.verify(request.headers.authorization, undefined, reason => {
+    launchRejection = reason;
+  });
   checkRequestRate(vk ? userId ?? 'unsigned' : 'local');
-  if (vk && !userId) throw new RequestError(401, 'Откройте игру заново из ВКонтакте.');
+  if (vk && !userId) {
+    if (loadProgress) console.warn('VK launch rejected:', launchRejection);
+    throw new RequestError(401, 'Откройте игру заново из ВКонтакте.');
+  }
   const campaign = request.method === 'POST' && path === '/api/admin/notifications';
   const body = await readRequestBody(request, campaign ? 4096 : 1024);
   const payload = () => readJson(request, body);
